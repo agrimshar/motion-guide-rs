@@ -18,7 +18,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     fs::{self, File},
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::Mutex,
@@ -310,8 +310,8 @@ fn spawn_pair(
     // the stage, and a file created meanwhile would survive that deletion.
     let mut active = active();
     // Open both logs before spawning, so no failure can strand a child.
-    let renderer_log = File::create(stage.join("renderer.log"))?;
-    let encoder_log = File::create(stage.join("ffmpeg.log"))?;
+    let renderer_log = create_in_stage(&stage.join("renderer.log"))?;
+    let encoder_log = create_in_stage(&stage.join("ffmpeg.log"))?;
     let mut renderer = Command::new(&helper.exe)
         .args([range.first, range.frames(), layer, u32::from(clean)].map(|n| n.to_string()))
         .current_dir(&helper.cwd)
@@ -536,8 +536,15 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
 /// `spawn_pair`: the handler deletes the stage while holding it.
 fn write_in_stage(path: &Path, text: &str) -> Result<()> {
     let _held = active();
-    fs::write(path, text)?;
+    create_in_stage(path)?.write_all(text.as_bytes())?;
     Ok(())
+}
+
+/// Every file created inside the stage goes through here, with the lock held.
+fn create_in_stage(path: &Path) -> std::io::Result<File> {
+    #[cfg(test)]
+    tests::note_lock_state(path);
+    File::create(path)
 }
 
 /// Link the MP4 and its sidecar into place, or neither. The lock is held so a
@@ -704,38 +711,49 @@ mod tests {
         assert!(nothing_registered());
     }
 
+    /// File name and whether the signal lock was held when it was created.
+    static CREATED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+
+    pub(super) fn note_lock_state(path: &Path) {
+        let held = matches!(ACTIVE.try_lock(), Err(TryLockError::WouldBlock));
+        CREATED.lock().unwrap().push((
+            path.file_name().unwrap().to_string_lossy().into_owned(),
+            held,
+        ));
+    }
+
     // Intent: the signal handler deletes the stage while holding the registry
-    // lock, so no file may be created in the stage without holding it too.
+    // lock, so every file created in the stage must be created holding it too.
+    // The lock state is read where each file is created, on this thread, so
+    // the test does not depend on scheduling.
     #[test]
     fn staged_files_are_created_only_under_the_signal_lock() {
         let _serial = serial();
         let scratch = Scratch::new("stage-writes");
-        let json = scratch.path("output.json");
-        let held = active();
-        let writer = {
-            let json = json.clone();
-            std::thread::spawn(move || write_in_stage(&json, "{}\n"))
-        };
+        CREATED.lock().unwrap().clear();
         let exe = scratch.script("helper.sh", "exit 0");
-        let spawner = {
-            let (stage, out) = (scratch.path(""), scratch.path("o.mp4"));
-            std::thread::spawn(move || {
-                let film = starter();
-                let _ = spawn_pair(&helper_at(exe), &request(&film, &out), &stage, &out, "true");
-            })
-        };
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!json.exists(), "sidecar written without the lock");
-        assert!(
-            !scratch.path("renderer.log").exists() && !scratch.path("ffmpeg.log").exists(),
-            "logs created without the lock"
+        let film = starter();
+        let out = scratch.path("o.mp4");
+        spawn_pair(
+            &helper_at(exe),
+            &request(&film, &out),
+            &scratch.path(""),
+            &out,
+            "true",
+        )
+        .unwrap();
+        write_in_stage(&scratch.path("output.json"), "{}\n").unwrap();
+        reap_children(&mut active());
+
+        let created = CREATED.lock().unwrap().clone();
+        let names: Vec<_> = created.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["renderer.log", "ffmpeg.log", "output.json"]);
+        assert!(created.iter().all(|(_, held)| *held), "{created:?}");
+        assert_eq!(
+            fs::read_to_string(scratch.path("output.json")).unwrap(),
+            "{}\n"
         );
-        drop(held);
-        writer.join().unwrap().unwrap();
-        spawner.join().unwrap();
-        assert!(json.exists() && scratch.path("renderer.log").exists());
-        let mut active = active();
-        reap_children(&mut active);
+        assert!(scratch.path("renderer.log").exists() && scratch.path("ffmpeg.log").exists());
     }
 
     #[test]
