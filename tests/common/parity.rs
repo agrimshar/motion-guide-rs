@@ -156,7 +156,9 @@ pub fn assert_stream(mp4: &Path, frames: usize) {
     }
     let time_base = text("time_base");
     let (num, den) = time_base.split_once('/').unwrap();
-    let (num, den): (i128, i128) = (num.parse().unwrap(), den.parse().unwrap());
+    let (num, den): (u32, u32) = (num.parse().unwrap(), den.parse().unwrap());
+    assert!(num > 0 && den > 0, "invalid time base {time_base}");
+    let (num, den) = (i128::from(num), i128::from(den));
     // ticks * num / den seconds == frames / 24, so a frame is den / (24 * num) ticks.
     let ticks = i128::from(s["duration_ts"].as_i64().unwrap());
     assert_eq!(
@@ -194,6 +196,7 @@ pub fn assert_framing(decoded: &[Vec<u8>]) {
         (95, 98.0, 67.0),
     ] {
         let (count, bx, by) = ball(&decoded[index]);
+        println!("framing: frame {index} ball at {bx:.1},{by:.1} ({count} px), expected {x},{y}");
         assert!(count > 150, "frame {index}: only {count} orange pixels");
         assert!(
             (bx - x).abs() < 4.0 && (by - y).abs() < 4.0,
@@ -201,6 +204,7 @@ pub fn assert_framing(decoded: &[Vec<u8>]) {
         );
     }
     let (before, after) = (ball(&decoded[47]).0, ball(&decoded[48]).0);
+    println!("framing: ball area frame 47 {before} px -> frame 48 {after} px");
     assert!(
         after > 4 * before,
         "ball area {before} -> {after} does not show the closer lens"
@@ -211,6 +215,7 @@ pub fn assert_framing(decoded: &[Vec<u8>]) {
 /// 48: the cut from the Wide lens to the closer Track lens.
 pub fn assert_framing_across_cut(clip: &[Vec<u8>]) {
     let (before, after) = (ball(&clip[2]).0, ball(&clip[3]).0);
+    println!("framing: ball area across the cut {before} px -> {after} px");
     assert!(
         after > 4 * before,
         "ball area {before} -> {after} across the cut"

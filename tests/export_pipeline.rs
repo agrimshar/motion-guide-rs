@@ -191,7 +191,15 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
         &dir,
         &format!("echo $$ > '{}'; exec sleep 60", pid_file.display()),
     );
-    let path = path_with_ffmpeg_stub(&dir, "echo 'encoder exploded' >&2\nexit 1");
+    // Fail only once the renderer has registered, or the test could end
+    // before a PID exists to check.
+    let path = path_with_ffmpeg_stub(
+        &dir,
+        &format!(
+            "while [ ! -s '{}' ]; do sleep 0.05; done\necho 'encoder exploded' >&2\nexit 1",
+            pid_file.display()
+        ),
+    );
 
     let started = std::time::Instant::now();
     let output = Command::new(CLI)

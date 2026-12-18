@@ -29,7 +29,10 @@ Each export writes `NAME.mp4` and `NAME.json` together, publishing them with har
 links, so the destination folder must be on a volume that supports them (APFS or
 HFS+, not exFAT or FAT). Nothing is overwritten:
 an existing MP4 or JSON stops the export. Output is staged and checked first,
-so an invalid range, a failed renderer or encoder, or Ctrl-C leaves no files.
+so an invalid range, a failed renderer or encoder, or Ctrl-C before publication
+leaves no files. Publication itself is the last step: a Ctrl-C that arrives
+during it waits until both files exist (and then exits, keeping the finished
+pair) or the first link is rolled back.
 
 The MP4 is H.264 `yuv420p`, BT.709, 1920 × 1080, silent, with the exact frame
 count and duration for the range. After encoding, `ffprobe` decodes the file and

@@ -62,9 +62,14 @@ fn lasts_exactly(stream: &Stream, expected: Expected) -> bool {
     let Some((num, den)) = stream.time_base.split_once('/') else {
         return false;
     };
-    let (Ok(num), Ok(den)) = (num.parse::<i128>(), den.parse::<i128>()) else {
+    // u32 bounds keep every product below in i128 and refuse 0/0 or negatives.
+    let (Ok(num), Ok(den)) = (num.parse::<u32>(), den.parse::<u32>()) else {
         return false;
     };
+    if num == 0 || den == 0 {
+        return false;
+    }
+    let (num, den) = (i128::from(num), i128::from(den));
     i128::from(stream.duration_ts) * num * i128::from(expected.fps)
         == i128::from(expected.frames) * den
 }
@@ -169,6 +174,17 @@ mod tests {
             ),
             ("\"1/12288\"", "\"1/12000\"", "ticks of 1/12000"),
             ("\"1/12288\"", "\"12288\"", "ticks of 12288"),
+            (
+                "49152,\"time_base\":\"1/12288\"",
+                "0,\"time_base\":\"0/0\"",
+                "ticks of 0/0",
+            ),
+            ("\"1/12288\"", "\"-1/-12288\"", "ticks of -1/-12288"),
+            (
+                "\"1/12288\"",
+                "\"1/99999999999999\"",
+                "ticks of 1/99999999999999",
+            ),
             ("\"yuv420p\"", "\"yuv444p\"", "pixel format yuv444p"),
             ("1080", "720", "size 1920x720"),
             ("\"24/1\",\"avg", "\"25/1\",\"avg", "frame rate 25/1"),

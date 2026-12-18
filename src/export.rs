@@ -84,8 +84,11 @@ impl Stage {
             ".motion-guide-stage-{}-{nanos}",
             std::process::id()
         ));
+        // The signal handler takes this lock, so it can never run between
+        // creating the folder and registering it for deletion.
+        let mut active = active();
         fs::create_dir(&dir)?;
-        active().stage = Some(dir.clone());
+        active.stage = Some(dir.clone());
         Ok(Stage(dir))
     }
 }
@@ -384,11 +387,21 @@ fn link_new(staged: &Path, destination: &Path) -> Result<()> {
         ErrorKind::AlreadyExists => {
             Error::new(format!("Refusing to overwrite {}", destination.display()))
         }
-        _ => Error::from(e).context(&format!(
+        _ if lacks_hard_links(&e) => Error::from(e).context(&format!(
             "Cannot write {} (the destination folder must support hard links; use an APFS or HFS+ volume)",
             destination.display()
         )),
+        _ => Error::from(e).context(&format!("Cannot write {}", destination.display())),
     })
+}
+
+/// Errors a volume without hard links returns (exFAT, FAT, some network
+/// shares); a missing folder or a denied write says nothing about links.
+fn lacks_hard_links(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EPERM | libc::ENOTSUP | libc::EXDEV | libc::EMLINK)
+    )
 }
 
 pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
@@ -657,8 +670,37 @@ mod tests {
         assert_eq!(fs::read_to_string(&out_json).unwrap(), "theirs");
     }
 
+    // Intent: a signal handler waits on the registry lock, so the staging
+    // folder must not exist before that lock is held and it is registered.
     #[test]
-    fn a_destination_without_hard_links_is_explained() {
+    fn a_staging_folder_is_created_and_registered_under_the_signal_lock() {
+        let _serial = serial();
+        let scratch = Scratch::new("stage");
+        let beside = scratch.path("");
+        let held = active();
+        let worker =
+            std::thread::spawn(move || Stage::create(&beside).map(|stage| stage.0.clone()));
+        std::thread::sleep(Duration::from_millis(300));
+        let early: Vec<_> = fs::read_dir(scratch.path("")).unwrap().collect();
+        assert!(early.is_empty(), "folder created without the lock");
+        drop(held);
+        let dir = worker.join().unwrap().unwrap();
+        assert!(!dir.exists(), "Stage dropped its folder");
+        assert!(nothing_registered());
+    }
+
+    #[test]
+    fn only_link_errors_recommend_a_hard_link_volume() {
+        for code in [libc::EPERM, libc::ENOTSUP, libc::EXDEV] {
+            assert!(lacks_hard_links(&std::io::Error::from_raw_os_error(code)));
+        }
+        for code in [libc::ENOENT, libc::EACCES, libc::ENOSPC] {
+            assert!(!lacks_hard_links(&std::io::Error::from_raw_os_error(code)));
+        }
+    }
+
+    #[test]
+    fn a_missing_destination_folder_is_not_blamed_on_hard_links() {
         let _serial = serial();
         let scratch = Scratch::new("links");
         let (mp4, json) = staged(&scratch);
@@ -669,10 +711,9 @@ mod tests {
             &scratch.path("missing/a.json"),
         )
         .unwrap_err();
-        assert!(
-            error.to_string().contains("must support hard links"),
-            "{error}"
-        );
+        let text = error.to_string();
+        assert!(text.contains("Cannot write"), "{text}");
+        assert!(!text.contains("hard links"), "{text}");
     }
 
     fn request<'a>(film: &'a Film, out: &'a Path) -> Request<'a> {
