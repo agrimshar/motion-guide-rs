@@ -9,12 +9,15 @@ use crate::{
     vendor,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     str::FromStr,
 };
 
+/// The wgpu release pinned in Cargo.toml, recorded in each native export.
+const WGPU_VERSION: &str = "31.0.1";
 pub const FILM: &str = "starter";
 pub const WIDTH: u32 = 1920;
 pub const HEIGHT: u32 = 1080;
@@ -67,9 +70,37 @@ impl FromStr for Pass {
     }
 }
 
+/// Which program draws the frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Renderer {
+    /// This crate's own wgpu/Metal renderer.
+    #[default]
+    Native,
+    /// The pinned C++ executable, kept as the explicit comparison.
+    Cpp,
+}
+
+impl FromStr for Renderer {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "native" => Ok(Renderer::Native),
+            "cpp" => Ok(Renderer::Cpp),
+            _ => Err(Error::new(format!(
+                "Unknown renderer {text}. Use native or cpp"
+            ))),
+        }
+    }
+}
+
+/// A program that speaks the helper protocol: with no further arguments it
+/// prints the shot table; given `FIRST COUNT PASS CLEAN` it writes frames.
 #[derive(Debug, Clone)]
 pub struct Helper {
     pub exe: PathBuf,
+    /// Arguments that come before the protocol's own.
+    pub prefix: Vec<String>,
     /// The helper loads its cached shader from its working directory.
     pub cwd: PathBuf,
     pub provenance: Value,
@@ -96,6 +127,25 @@ pub fn prebuilt(exe: &Path) -> Result<Helper> {
     Ok(Helper {
         cwd: exe.parent().map(Path::to_path_buf).unwrap_or_default(),
         provenance: json!({ "kind": "prebuilt-helper", "executable_sha256": sha256_file(&exe)? }),
+        prefix: Vec::new(),
+        exe,
+    })
+}
+
+/// This very executable, run as the native renderer.
+pub fn native() -> Result<Helper> {
+    let exe = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map_err(|e| Error::new(format!("Cannot find the motion-guide executable: {e}")))?;
+    Ok(Helper {
+        cwd: std::env::current_dir()?,
+        provenance: json!({
+            "kind": "native-wgpu-metal",
+            "executable_sha256": sha256_file(&exe)?,
+            "shader_sha256": crate::hash::hex(&Sha256::digest(crate::native::gpu::SHADER)),
+            "wgpu": WGPU_VERSION,
+        }),
+        prefix: vec![crate::native::COMMAND.to_string()],
         exe,
     })
 }
@@ -139,6 +189,7 @@ pub fn build(cache: &Path) -> Result<Helper> {
     });
     Ok(Helper {
         cwd: exe.parent().map(Path::to_path_buf).unwrap_or_default(),
+        prefix: Vec::new(),
         exe,
         provenance,
     })
@@ -147,6 +198,7 @@ pub fn build(cache: &Path) -> Result<Helper> {
 /// Run the helper with no arguments: its frame rate and shot table.
 pub fn film(helper: &Helper) -> Result<Film> {
     let output = Command::new(&helper.exe)
+        .args(&helper.prefix)
         .current_dir(&helper.cwd)
         .output()
         .map_err(|e| Error::new(format!("Cannot run helper {}: {e}", helper.exe.display())))?;
@@ -157,4 +209,24 @@ pub fn film(helper: &Helper) -> Result<Film> {
         )));
     }
     Film::parse(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Intent: the recorded renderer version is the one Cargo pins.
+    #[test]
+    fn the_recorded_wgpu_version_is_the_pinned_one() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(manifest.contains(&format!("wgpu = {{ version = \"={WGPU_VERSION}\"")));
+    }
+
+    #[test]
+    fn renderer_names_parse_and_default_to_native() {
+        assert_eq!("native".parse::<Renderer>().unwrap(), Renderer::Native);
+        assert_eq!("cpp".parse::<Renderer>().unwrap(), Renderer::Cpp);
+        assert!("metal".parse::<Renderer>().is_err());
+        assert_eq!(Renderer::default(), Renderer::Native);
+    }
 }

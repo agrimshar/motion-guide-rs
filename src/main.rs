@@ -3,14 +3,16 @@ use motion_guide::{
     doctor,
     error::Result,
     export::{self, Request},
-    helper::{self, Helper},
+    helper::{self, Helper, Renderer},
+    native,
 };
 use std::path::PathBuf;
 
 fn helper_for(common: &Common) -> Result<Helper> {
-    match &common.helper {
-        Some(exe) => helper::prebuilt(exe),
-        None => helper::build(
+    match (common.renderer, &common.helper) {
+        (Renderer::Native, _) => helper::native(),
+        (Renderer::Cpp, Some(exe)) => helper::prebuilt(exe),
+        (Renderer::Cpp, None) => helper::build(
             &common
                 .cache_dir
                 .clone()
@@ -20,11 +22,17 @@ fn helper_for(common: &Common) -> Result<Helper> {
 }
 
 fn run() -> Result<bool> {
-    match cli::parse(std::env::args().skip(1))? {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // The exporter launches this executable as its native renderer.
+    if args.first().map(String::as_str) == Some(native::COMMAND) {
+        native::run(&args[1..])?;
+        return Ok(true);
+    }
+    match cli::parse(args)? {
         Command::Help => print!("{}", cli::USAGE),
         Command::Doctor { common } => {
             let cache = common.cache_dir.unwrap_or_else(helper::default_cache);
-            let checks = doctor::run(&cache);
+            let checks = doctor::run(common.renderer, &cache);
             for check in &checks {
                 match &check.outcome {
                     Ok(detail) => println!("ok    {}: {detail}", check.name),

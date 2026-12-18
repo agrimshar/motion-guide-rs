@@ -4,6 +4,7 @@ pub mod error;
 pub mod export;
 pub mod hash;
 pub mod helper;
+pub mod native;
 pub mod probe;
 pub mod timing;
 pub mod vendor;

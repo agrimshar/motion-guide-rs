@@ -203,7 +203,7 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
 
     let started = std::time::Instant::now();
     let output = Command::new(CLI)
-        .args(["render", "--helper"])
+        .args(["render", "--renderer", "cpp", "--helper"])
         .arg(&helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
@@ -251,7 +251,7 @@ fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
         &format!("echo $$ > '{}'; exec sleep 60", encoder_pid.display()),
     );
     let mut cli = Command::new(CLI)
-        .args(["render", "--helper"])
+        .args(["render", "--renderer", "cpp", "--helper"])
         .arg(&helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))

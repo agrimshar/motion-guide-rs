@@ -1,0 +1,135 @@
+//! Native Starter rendering: scene in Rust, drawn by wgpu on Metal with WGSL.
+//! It speaks the C++ helper's protocol so the exporter treats both alike:
+//! no arguments print the shot table; `FIRST COUNT PASS CLEAN` writes that
+//! many packed RGB24 frames to stdout. Only the guide pass exists natively.
+
+pub mod gpu;
+pub mod scene;
+pub mod starter;
+
+use crate::{
+    error::{Error, Result},
+    timing::Film,
+};
+use scene::Scene;
+use std::{
+    collections::VecDeque,
+    io::{self, Write},
+};
+
+/// Subcommand the exporter launches; not for people.
+pub const COMMAND: &str = "native-frames";
+
+pub fn film() -> Film {
+    Film::parse(&starter::table()).expect("the Starter table is valid")
+}
+
+/// The scene of one global frame.
+pub fn sample(film: &Film, frame: u32) -> Result<Scene> {
+    let beat = film
+        .beat(frame)
+        .ok_or_else(|| Error::new(format!("Frame {frame} is outside the film")))?;
+    let mut scene = Scene::default();
+    starter::stage(&mut scene, &beat);
+    Ok(scene)
+}
+
+/// Render `count` frames from `first` to `out`, with a few in flight.
+pub fn render(first: u32, count: u32, out: &mut impl Write) -> Result<()> {
+    let film = film();
+    let mut renderer = gpu::Renderer::new()?;
+    eprintln!("Hardware adapter: {}", renderer.adapter);
+    let mut pending = VecDeque::new();
+    for i in 0..count {
+        if pending.len() == gpu::RING_SIZE {
+            let slot = pending.pop_front().expect("ring is full");
+            renderer.write(slot, out)?;
+        }
+        let slot = i as usize % gpu::RING_SIZE;
+        renderer.submit(&sample(&film, first + i)?, slot)?;
+        pending.push_back(slot);
+    }
+    for slot in pending {
+        renderer.write(slot, out)?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// Entry point of `motion-guide native-frames [FIRST COUNT PASS CLEAN]`.
+pub fn run(args: &[String]) -> Result<()> {
+    let film = film();
+    if args.is_empty() {
+        print!("{}", starter::table());
+        return Ok(());
+    }
+    let [first, count, pass, clean] = args else {
+        return Err(Error::new("native-frames takes FIRST COUNT PASS CLEAN"));
+    };
+    let number = |text: &String| {
+        text.parse::<u32>()
+            .map_err(|_| Error::new(format!("Not a whole number: {text}")))
+    };
+    let (first, count) = (number(first)?, number(count)?);
+    if (number(pass)?, number(clean)?) != (0, 0) {
+        return Err(Error::new(
+            "The native renderer draws the guide pass only; use --renderer cpp for other passes",
+        ));
+    }
+    let total = film.total_frames();
+    if first >= total || count < 1 || count > total - first {
+        return Err(Error::new("Check frame range and pass"));
+    }
+    render(first, count, &mut io::stdout().lock())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scene::LEAD;
+
+    // Intent: the native Starter keeps upstream's action: two 48-frame shots
+    // at 24 fps, a 34 mm Wide lens then a 41 mm Track lens at frame 48.
+    #[test]
+    fn the_native_table_is_the_starter_table() {
+        let film = film();
+        assert_eq!((film.fps, film.total_frames()), (24, 96));
+        assert_eq!(starter::table(), "24\n48\tWide\n48\tTrack\n");
+    }
+
+    #[test]
+    fn the_cut_at_frame_48_changes_lens_and_camera_position() {
+        let film = film();
+        let wide = sample(&film, 47).unwrap();
+        let track = sample(&film, 48).unwrap();
+        assert_eq!((wide.lens, track.lens), (34.0, 41.0));
+        // Wide ends at x = -2.8 + 2; Track starts at ball x (-4.8 + 2.4 * 2) + 0.45.
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(near(wide.cam.x, -0.8) && near(wide.cam.y, 1.2) && near(wide.cam.z, 7.0));
+        assert!(near(track.cam.x, 0.45) && near(track.cam.y, 0.46) && near(track.cam.z, 2.8));
+    }
+
+    #[test]
+    fn frame_0_has_the_ground_25_posts_and_a_ball_left_of_the_posts_start() {
+        let scene = sample(&film(), 0).unwrap();
+        // 12 per box (ground and 25 posts) and 224 for the 16-segment ball.
+        assert_eq!(scene.triangles.len(), 26 * 12 + 224);
+        let ball: Vec<_> = scene.triangles.iter().filter(|t| t.group == LEAD).collect();
+        assert_eq!(ball.len(), 224);
+        let xs: Vec<f32> = ball.iter().flat_map(|t| [t.a[0], t.b[0], t.c[0]]).collect();
+        let (low, high) = (
+            xs.iter().copied().fold(f32::MAX, f32::min),
+            xs.iter().copied().fold(f32::MIN, f32::max),
+        );
+        // Centre x is -4.8 and the radius 0.48.
+        assert!(
+            (low + 5.28).abs() < 0.01 && (high + 4.32).abs() < 0.01,
+            "{low} {high}"
+        );
+    }
+
+    #[test]
+    fn a_frame_outside_the_film_is_an_error() {
+        assert!(sample(&film(), 96).is_err());
+    }
+}

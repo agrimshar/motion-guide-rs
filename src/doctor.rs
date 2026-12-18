@@ -1,9 +1,9 @@
-//! Check every tool the Stage 1 export needs, and say what is missing.
+//! Check every tool an export needs, and say what is missing.
 
 use crate::{
     error::{Error, Result},
     export::tool_version,
-    helper::{self, FRAME_BYTES},
+    helper::{self, FRAME_BYTES, Renderer},
     vendor,
 };
 use std::{
@@ -72,6 +72,7 @@ fn libx264() -> Result<String> {
 /// Render one frame, which needs a working Metal device, and count its bytes.
 fn metal_frame(helper: &helper::Helper) -> Result<String> {
     let mut child = Command::new(&helper.exe)
+        .args(&helper.prefix)
         .args(["0", "1", "0", "0"])
         .current_dir(&helper.cwd)
         .stdout(Stdio::piped())
@@ -104,7 +105,39 @@ fn metal_frame(helper: &helper::Helper) -> Result<String> {
         .to_string())
 }
 
-pub fn run(cache: &Path) -> Vec<Check> {
+fn encoder_checks() -> Vec<Check> {
+    vec![
+        Check {
+            name: "ffmpeg",
+            outcome: libx264(),
+        },
+        Check {
+            name: "ffprobe",
+            outcome: tool_version("ffprobe"),
+        },
+    ]
+}
+
+/// The native renderer needs only the encoder tools and a Metal device.
+fn run_native() -> Vec<Check> {
+    let mut checks = encoder_checks();
+    let drawn = helper::native().and_then(|native| {
+        let table = helper::film(&native)?;
+        let adapter = metal_frame(&native)?;
+        Ok(format!(
+            "{adapter}; {} fps, {} frames",
+            table.fps,
+            table.total_frames()
+        ))
+    });
+    checks.push(Check {
+        name: "Metal (native)",
+        outcome: drawn,
+    });
+    checks
+}
+
+fn run_cpp(cache: &Path) -> Vec<Check> {
     let mut checks = vec![
         Check {
             name: "python3",
@@ -120,31 +153,24 @@ pub fn run(cache: &Path) -> Vec<Check> {
             ]))
             .map_err(|e| e.context("Install the command line tools with xcode-select --install")),
         },
-        Check {
-            name: "ffmpeg",
-            outcome: libx264(),
-        },
-        Check {
-            name: "ffprobe",
-            outcome: tool_version("ffprobe"),
-        },
-        Check {
-            name: "upstream source",
-            outcome: vendor::mismatches(&helper::vendor_dir()).and_then(|bad| {
-                if bad.is_empty() {
-                    Ok(format!(
-                        "{} matches its checksums",
-                        &vendor::UPSTREAM_COMMIT[..12]
-                    ))
-                } else {
-                    Err(Error::new(format!(
-                        "changed or missing: {}",
-                        bad.join(", ")
-                    )))
-                }
-            }),
-        },
     ];
+    checks.extend(encoder_checks());
+    checks.push(Check {
+        name: "upstream source",
+        outcome: vendor::mismatches(&helper::vendor_dir()).and_then(|bad| {
+            if bad.is_empty() {
+                Ok(format!(
+                    "{} matches its checksums",
+                    &vendor::UPSTREAM_COMMIT[..12]
+                ))
+            } else {
+                Err(Error::new(format!(
+                    "changed or missing: {}",
+                    bad.join(", ")
+                )))
+            }
+        }),
+    });
     if checks.iter().all(|check| check.outcome.is_ok()) {
         let built = helper::build(cache);
         let table = built
@@ -170,6 +196,13 @@ pub fn run(cache: &Path) -> Vec<Check> {
         }
     }
     checks
+}
+
+pub fn run(renderer: Renderer, cache: &Path) -> Vec<Check> {
+    match renderer {
+        Renderer::Native => run_native(),
+        Renderer::Cpp => run_cpp(cache),
+    }
 }
 
 #[cfg(test)]

@@ -313,6 +313,7 @@ fn spawn_pair(
     let renderer_log = create_in_stage(&stage.join("renderer.log"))?;
     let encoder_log = create_in_stage(&stage.join("ffmpeg.log"))?;
     let mut renderer = Command::new(&helper.exe)
+        .args(&helper.prefix)
         .args([range.first, range.frames(), layer, u32::from(clean)].map(|n| n.to_string()))
         .current_dir(&helper.cwd)
         .stdout(Stdio::piped())
@@ -642,6 +643,7 @@ mod tests {
         Helper {
             cwd: exe.parent().unwrap().to_path_buf(),
             exe,
+            prefix: Vec::new(),
             provenance: serde_json::Value::Null,
         }
     }

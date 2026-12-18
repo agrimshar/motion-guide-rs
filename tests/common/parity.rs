@@ -1,5 +1,5 @@
 //! The Starter parity gate, shared by every renderer that claims to draw the
-//! Starter film: the Stage 1 C++ export now, native Rust rendering later.
+//! Starter film: the native Rust renderer and the explicit C++ one.
 //! Intent: the approved port plan's checks (framing anchors at frames
 //! 0/47/48/95, a more than 4x ball-area cut at 48, a mean absolute RGB
 //! difference under 2 per downscaled frame, and one silent 1080p BT.709

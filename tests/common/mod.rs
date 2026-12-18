@@ -86,7 +86,7 @@ pub const GREY_FRAMES: &str = "echo 'Hardware adapter: Stand-in' >&2; head -c $(
 
 pub fn render(helper: &Path, out: &Path, extra: &[&str]) -> Output {
     Command::new(CLI)
-        .args(["render", "--helper"])
+        .args(["render", "--renderer", "cpp", "--helper"])
         .arg(helper)
         .args(["--out"])
         .arg(out)

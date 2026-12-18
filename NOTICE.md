@@ -14,5 +14,10 @@ except for one omitted file: `docs/assets/alpine.webp`, a demo picture for the
 Alpine film that this port does not use. `motion-guide doctor` and every build
 verify the copied files against upstream's own `SHA256SUMS.txt`.
 
+The native renderer (`src/native/`) is a Rust port of upstream's scene
+primitives, its Starter film and its Metal guide shader (`engine/preview.metal`),
+and so also falls under that MIT License and notice. It draws with the `wgpu`
+crate, pinned in `Cargo.toml`.
+
 FFmpeg and ffprobe are used as separate programs found on `PATH`. They are not
 bundled or redistributed here.
