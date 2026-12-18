@@ -55,6 +55,15 @@ fn number(flag: &str, value: &str) -> Result<i64> {
         .map_err(|_| Error::new(format!("{flag} needs a whole number, not {value:?}")))
 }
 
+/// Store a flag's value, refusing a second one: with `--shot 1 --shot 2` there
+/// is no telling which the user meant.
+fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<()> {
+    match slot.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(Error::new(format!("{flag} was given more than once"))),
+    }
+}
+
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut args = args.into_iter();
     let name = match args.next().as_deref() {
@@ -66,20 +75,22 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
         helper: None,
         cache_dir: None,
     };
-    let (mut selection, mut pass, mut out) = (Selection::default(), Pass::Guide, None);
+    let (mut selection, mut pass, mut out) = (Selection::default(), None, None);
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
                 .ok_or_else(|| Error::new(format!("{flag} needs a value")))
         };
         match (name.as_str(), flag.as_str()) {
-            (_, "--helper") => common.helper = Some(value()?.into()),
-            (_, "--cache-dir") => common.cache_dir = Some(value()?.into()),
-            ("render", "--shot") => selection.shot = Some(number(&flag, &value()?)?),
-            ("render", "--start") => selection.start = Some(number(&flag, &value()?)?),
-            ("render", "--frames") => selection.frames = Some(number(&flag, &value()?)?),
-            ("render", "--pass") => pass = value()?.parse()?,
-            ("render", "--out") => out = Some(value()?.into()),
+            (_, "--helper") => once(&mut common.helper, &flag, value()?.into())?,
+            (_, "--cache-dir") => once(&mut common.cache_dir, &flag, value()?.into())?,
+            ("render", "--shot") => once(&mut selection.shot, &flag, number(&flag, &value()?)?)?,
+            ("render", "--start") => once(&mut selection.start, &flag, number(&flag, &value()?)?)?,
+            ("render", "--frames") => {
+                once(&mut selection.frames, &flag, number(&flag, &value()?)?)?
+            }
+            ("render", "--pass") => once(&mut pass, &flag, value()?.parse()?)?,
+            ("render", "--out") => once(&mut out, &flag, value()?.into())?,
             _ => return Err(Error::new(format!("Unknown option {flag} for {name}"))),
         }
     }
@@ -89,7 +100,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
         _ => Command::Render {
             common,
             selection,
-            pass,
+            pass: pass.unwrap_or(Pass::Guide),
             out,
         },
     })
@@ -141,6 +152,13 @@ mod tests {
             "render --shot two",
             "render --pass sepia",
             "render --nv",
+            "render --shot 1 --shot 2",
+            "render --start 1 --start 1",
+            "render --frames 2 --frames 3",
+            "render --pass wire --pass clean",
+            "render --out a.mp4 --out b.mp4",
+            "info --helper a --helper b",
+            "doctor --cache-dir a --cache-dir b",
             "doctor --shot 1",
             "info --out x.mp4",
         ] {

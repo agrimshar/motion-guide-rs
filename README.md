@@ -25,7 +25,9 @@ cargo run --release -- render --start 45 --frames 5   # frames 45..50 (frames co
 cargo run --release -- render --pass wire --out renders/starter/wire.mp4
 ```
 
-Each export writes `NAME.mp4` and `NAME.json` together. Nothing is overwritten:
+Each export writes `NAME.mp4` and `NAME.json` together, publishing them with hard
+links, so the destination folder must be on a volume that supports them (APFS or
+HFS+, not exFAT or FAT). Nothing is overwritten:
 an existing MP4 or JSON stops the export. Output is staged and checked first,
 so an invalid range, a failed renderer or encoder, or Ctrl-C leaves no files.
 

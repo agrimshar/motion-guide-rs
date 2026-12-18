@@ -292,7 +292,13 @@ pub fn tool_version(tool: &str) -> Result<String> {
         .ok_or_else(|| Error::new(format!("{tool} -version failed")))
 }
 
-fn spawn_pair(helper: &Helper, request: &Request, stage: &Path, out: &Path) -> Result<()> {
+fn spawn_pair(
+    helper: &Helper,
+    request: &Request,
+    stage: &Path,
+    out: &Path,
+    ffmpeg: &str,
+) -> Result<()> {
     let range = request.resolved.range;
     let (layer, clean) = request.pass.arguments();
     // Open both logs before spawning, so no failure can strand a child.
@@ -309,7 +315,7 @@ fn spawn_pair(helper: &Helper, request: &Request, stage: &Path, out: &Path) -> R
     let pipe = renderer.stdout.take().expect("renderer stdout is piped");
     // The Command is a temporary, so the encoder holds the only read end and
     // the renderer sees a closed pipe if the encoder dies.
-    let encoder = Command::new("ffmpeg")
+    let encoder = Command::new(ffmpeg)
         .args(ffmpeg_arguments(request.film.fps, out))
         .stdin(Stdio::from(pipe))
         .stdout(Stdio::null())
@@ -378,7 +384,10 @@ fn link_new(staged: &Path, destination: &Path) -> Result<()> {
         ErrorKind::AlreadyExists => {
             Error::new(format!("Refusing to overwrite {}", destination.display()))
         }
-        _ => Error::from(e).context(&format!("Cannot write {}", destination.display())),
+        _ => Error::from(e).context(&format!(
+            "Cannot write {} (the destination folder must support hard links; use an APFS or HFS+ volume)",
+            destination.display()
+        )),
     })
 }
 
@@ -413,7 +422,7 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     let stage = Stage::create(folder)?;
     let staged_mp4 = stage.0.join("output.mp4");
     let started = Instant::now();
-    spawn_pair(helper, request, &stage.0, &staged_mp4)?;
+    spawn_pair(helper, request, &stage.0, &staged_mp4, "ffmpeg")?;
     let (rendered, encoded) = wait_pair()?;
     let seconds_taken = started.elapsed().as_secs_f64();
 
@@ -506,8 +515,21 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
 /// Link the MP4 and its sidecar into place, or neither. The lock is held so a
 /// signal cannot land between the two links.
 fn publish(staged_mp4: &Path, staged_json: &Path, mp4: &Path, json: &Path) -> Result<()> {
+    publish_with(staged_mp4, staged_json, mp4, json, || {})
+}
+
+/// `between` runs after the MP4 is linked and before the sidecar is, so a test
+/// can look at or disturb that window.
+fn publish_with(
+    staged_mp4: &Path,
+    staged_json: &Path,
+    mp4: &Path,
+    json: &Path,
+    between: impl FnOnce(),
+) -> Result<()> {
     let _publishing = active();
     link_new(staged_mp4, mp4)?;
+    between();
     link_new(staged_json, json).inspect_err(|_| {
         let _ = fs::remove_file(mp4);
     })
@@ -528,7 +550,213 @@ impl Sidecar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helper::FRAME_BYTES;
+    use crate::{
+        helper::FRAME_BYTES,
+        timing::{Film, Selection},
+    };
+    use std::sync::{Mutex, TryLockError};
+
+    /// The signal registry is process-wide; tests that touch it run one at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Scratch {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir =
+                std::env::temp_dir().join(format!("mg-{label}-{}-{nanos}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+
+        fn script(&self, name: &str, body: &str) -> PathBuf {
+            let path = self.path(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            Command::new("chmod").arg("+x").arg(&path).status().unwrap();
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn starter() -> Film {
+        Film::parse("24\n48\tWide\n48\tTrack\n").unwrap()
+    }
+
+    fn helper_at(exe: PathBuf) -> Helper {
+        Helper {
+            cwd: exe.parent().unwrap().to_path_buf(),
+            exe,
+            provenance: serde_json::Value::Null,
+        }
+    }
+
+    fn nothing_registered() -> bool {
+        let active = active();
+        active.children.is_empty() && active.stage.is_none()
+    }
+
+    fn staged(scratch: &Scratch) -> (PathBuf, PathBuf) {
+        fs::write(scratch.path("s.mp4"), "movie").unwrap();
+        fs::write(scratch.path("s.json"), "sidecar").unwrap();
+        (scratch.path("s.mp4"), scratch.path("s.json"))
+    }
+
+    // Intent: a signal handler takes the registry lock, so while publication
+    // holds it between the two links, SIGINT or SIGTERM must wait there.
+    #[test]
+    fn the_signal_lock_is_held_between_the_two_links() {
+        let _serial = serial();
+        let scratch = Scratch::new("window");
+        let (mp4, json) = staged(&scratch);
+        let (out_mp4, out_json) = (scratch.path("a.mp4"), scratch.path("a.json"));
+        publish_with(&mp4, &json, &out_mp4, &out_json, || {
+            assert!(out_mp4.exists() && !out_json.exists());
+            assert!(matches!(ACTIVE.try_lock(), Err(TryLockError::WouldBlock)));
+        })
+        .unwrap();
+        assert!(out_mp4.exists() && out_json.exists());
+        assert!(ACTIVE.try_lock().is_ok());
+    }
+
+    // Intent: complete or roll back. A sidecar that appears after the early
+    // collision check must not leave an MP4 without its own sidecar.
+    #[test]
+    fn a_sidecar_that_appears_late_rolls_the_mp4_back() {
+        let _serial = serial();
+        let scratch = Scratch::new("late");
+        let (mp4, json) = staged(&scratch);
+        let (out_mp4, out_json) = (scratch.path("a.mp4"), scratch.path("a.json"));
+        let error = publish_with(&mp4, &json, &out_mp4, &out_json, || {
+            fs::write(&out_json, "theirs").unwrap();
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Refusing to overwrite"),
+            "{error}"
+        );
+        assert!(!out_mp4.exists());
+        assert_eq!(fs::read_to_string(&out_json).unwrap(), "theirs");
+    }
+
+    #[test]
+    fn a_destination_without_hard_links_is_explained() {
+        let _serial = serial();
+        let scratch = Scratch::new("links");
+        let (mp4, json) = staged(&scratch);
+        let error = publish(
+            &mp4,
+            &json,
+            &scratch.path("missing/a.mp4"),
+            &scratch.path("missing/a.json"),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("must support hard links"),
+            "{error}"
+        );
+    }
+
+    fn request<'a>(film: &'a Film, out: &'a Path) -> Request<'a> {
+        Request {
+            film,
+            resolved: film.resolve(Selection::default()).unwrap(),
+            pass: Pass::Guide,
+            destination: out,
+        }
+    }
+
+    // Intent: no failure between spawning the renderer and the encoder may
+    // strand a child, so both logs are opened before either starts.
+    #[test]
+    fn a_log_that_cannot_be_opened_starts_no_process() {
+        let _serial = serial();
+        let scratch = Scratch::new("logs");
+        let marker = scratch.path("renderer-ran");
+        let exe = scratch.script(
+            "helper.sh",
+            &format!("echo ran > '{}'; sleep 5", marker.display()),
+        );
+        let stage = scratch.path("stage");
+        fs::create_dir_all(stage.join("ffmpeg.log")).unwrap();
+        let film = starter();
+        let out = stage.join("o.mp4");
+
+        let result = spawn_pair(
+            &helper_at(exe),
+            &request(&film, &out),
+            &stage,
+            &out,
+            "ffmpeg",
+        );
+        assert!(result.is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !marker.exists(),
+            "the renderer started before the logs were open"
+        );
+        assert!(nothing_registered());
+    }
+
+    #[test]
+    fn a_missing_encoder_program_stops_the_renderer_already_started() {
+        let _serial = serial();
+        let scratch = Scratch::new("no-encoder");
+        let exe = scratch.script("helper.sh", "sleep 1; echo survived > survived");
+        let stage = scratch.path("stage");
+        fs::create_dir_all(&stage).unwrap();
+        let film = starter();
+        let out = stage.join("o.mp4");
+
+        let error = spawn_pair(
+            &helper_at(exe),
+            &request(&film, &out),
+            &stage,
+            &out,
+            "motion-guide-no-such-encoder",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Cannot run ffmpeg"), "{error}");
+        assert!(nothing_registered());
+        // A renderer that was not killed would write its marker after a second.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!scratch.path("survived").exists());
+    }
+
+    #[test]
+    fn a_helper_that_cannot_start_leaves_nothing_registered_or_written() {
+        let _serial = serial();
+        let scratch = Scratch::new("no-helper");
+        let film = starter();
+        let out = scratch.path("out/x.mp4");
+        let Err(error) = export(
+            &helper_at(scratch.path("absent-helper")),
+            &request(&film, &out),
+        ) else {
+            panic!("export succeeded without a helper");
+        };
+        assert!(error.to_string().contains("Cannot run helper"), "{error}");
+        assert!(nothing_registered());
+        assert_eq!(fs::read_dir(scratch.path("out")).unwrap().count(), 0);
+    }
 
     #[test]
     fn five_frames_at_24_fps_use_an_exact_movie_clock() {
