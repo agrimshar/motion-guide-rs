@@ -101,7 +101,7 @@ fn doctor_reports_every_tool_ok() {
     assert!(output.status.success(), "{text}");
     for name in [
         "python3",
-        "clang++",
+        "clang++ (Apple SDK)",
         "ffmpeg",
         "ffprobe",
         "upstream source",
@@ -110,7 +110,7 @@ fn doctor_reports_every_tool_ok() {
     ] {
         assert!(
             text.lines()
-                .any(|l| l.starts_with("ok") && l.contains(name)),
+                .any(|l| l.starts_with(&format!("ok    {name}:"))),
             "{name} missing:\n{text}"
         );
     }
