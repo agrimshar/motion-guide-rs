@@ -58,10 +58,11 @@ fn the_relative_links_of_the_kept_guides_resolve() {
         let text = fs::read_to_string(folder.join(name)).unwrap();
         for target in text.split("](").skip(1) {
             let target = target.split(')').next().unwrap();
-            if target.starts_with("http") || target.starts_with('#') {
+            if target.starts_with("http") {
                 continue;
             }
             let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let file = if file.is_empty() { name } else { file };
             let linked = fs::read_to_string(folder.join(file))
                 .unwrap_or_else(|_| panic!("{name} links to missing {file}"));
             assert!(

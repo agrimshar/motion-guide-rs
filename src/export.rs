@@ -10,9 +10,9 @@
 use crate::{
     error::{Error, Result},
     hash::sha256_file,
-    helper::{HEIGHT, Helper, Pass, WIDTH},
+    helper::{self, HEIGHT, Helper, Pass, WIDTH},
     probe::{self, Expected},
-    timing::{Beat, Film, Resolved, Shot},
+    timing::{Beat, Film, Resolved, Selection, Shot},
     upstream,
 };
 use serde::Serialize;
@@ -407,6 +407,40 @@ fn lacks_hard_links(error: &std::io::Error) -> bool {
         error.raw_os_error(),
         Some(libc::EPERM | libc::ENOTSUP | libc::EXDEV | libc::EMLINK)
     )
+}
+
+/// The `render` command: resolve the selection against the helper's film,
+/// export it, and print the summary. The helper is a parameter so tests can
+/// run this whole path with a stand-in renderer; the shipped binary always
+/// passes the native one.
+pub fn render_command(
+    helper: &Helper,
+    selection: Selection,
+    pass: Pass,
+    out: Option<PathBuf>,
+) -> Result<()> {
+    install_signal_cleanup()?;
+    let film = helper::film(helper)?;
+    let resolved = film.resolve(selection)?;
+    let destination = out.unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "renders/{0}/{0}-{1}{2}.mp4",
+            helper::FILM,
+            pass.name(),
+            film.suffix(&resolved)
+        ))
+    });
+    let sidecar = export(
+        helper,
+        &Request {
+            film: &film,
+            resolved,
+            pass,
+            destination: &destination,
+        },
+    )?;
+    println!("{}", sidecar.summary(&destination));
+    Ok(())
 }
 
 pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {

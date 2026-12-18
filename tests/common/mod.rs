@@ -12,6 +12,8 @@ use std::{
 };
 
 pub const CLI: &str = env!("CARGO_BIN_EXE_motion-guide");
+/// Runs `render` against a stand-in renderer: `STAND_IN RENDERER render ...`.
+pub const STAND_IN: &str = env!("CARGO_BIN_EXE_motion-guide-stand-in");
 pub const FRAME_BYTES: usize = 1920 * 1080 * 3;
 
 pub struct TempDir(pub PathBuf);
@@ -85,9 +87,9 @@ pub fn fake_helper(dir: &TempDir, render_body: &str) -> PathBuf {
 pub const GREY_FRAMES: &str = "echo 'Hardware adapter: Stand-in' >&2; head -c $(( $2 * 6220800 )) /dev/zero | tr '\\000' '\\200'";
 
 pub fn render(helper: &Path, out: &Path, extra: &[&str]) -> Output {
-    Command::new(CLI)
+    Command::new(STAND_IN)
+        .arg(helper)
         .arg("render")
-        .env(motion_guide::helper::RENDERER_OVERRIDE, helper)
         .args(["--out"])
         .arg(out)
         .args(extra)

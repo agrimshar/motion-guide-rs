@@ -2,10 +2,8 @@ use motion_guide::{
     cli::{self, Command},
     doctor,
     error::Result,
-    export::{self, Request},
-    helper, native,
+    export, helper, native,
 };
-use std::path::PathBuf;
 
 fn run() -> Result<bool> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,7 +25,7 @@ fn run() -> Result<bool> {
             return Ok(checks.iter().all(|check| check.outcome.is_ok()));
         }
         Command::Info => {
-            let film = helper::film(&helper::selected()?)?;
+            let film = helper::film(&helper::native()?)?;
             println!("{} {} fps", helper::FILM, film.fps);
             for shot in &film.shots {
                 println!(
@@ -41,28 +39,7 @@ fn run() -> Result<bool> {
             pass,
             out,
         } => {
-            export::install_signal_cleanup()?;
-            let helper = helper::selected()?;
-            let film = helper::film(&helper)?;
-            let resolved = film.resolve(selection)?;
-            let destination = out.unwrap_or_else(|| {
-                PathBuf::from(format!(
-                    "renders/{0}/{0}-{1}{2}.mp4",
-                    helper::FILM,
-                    pass.name(),
-                    film.suffix(&resolved)
-                ))
-            });
-            let sidecar = export::export(
-                &helper,
-                &Request {
-                    film: &film,
-                    resolved,
-                    pass,
-                    destination: &destination,
-                },
-            )?;
-            println!("{}", sidecar.summary(&destination));
+            export::render_command(&helper::native()?, selection, pass, out)?;
         }
     }
     Ok(true)

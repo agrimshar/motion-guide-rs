@@ -17,7 +17,8 @@ How they were recorded:
 1. Build upstream's `starter` film for Metal with upstream's own launcher
    (`mac_guide.build("starter", "metal")`, cache redirected to the scratch
    folder). It returns a hashed executable inside that cache, next to the
-   compiled `preview.metal` shader it loads. Run it from its own folder as
+   copy of upstream's `preview.metal` source that the executable reads and
+   compiles with Metal at start-up. Run it from its own folder as
    `starter-<hash> 0 96 0 0`, which writes 96 packed RGB24 1920 x 1080 frames
    to stdout.
 2. Encode them as the exporter does, with a plain FFmpeg command:
@@ -28,6 +29,15 @@ How they were recorded:
    `-vf scale=192:108:flags=area+accurate_rnd+full_chroma_int:in_color_matrix=bt709`
    (the downscale `tests/common/parity.rs` applies to the exports), then
    tile the frames with `-vf tile=8x12` into a lossless PNG.
+
+Record of the capture, bound to the committed picture by a test
+(`tests/parity_gate.rs`): the helper reported `Hardware adapter: Metal / Apple
+M5 Max`; the film executable's SHA-256 was
+`ab0261ce979ae9b186718f05f9b6591f716ea9335b531947b9fe6f39aef188c3` and the
+engine object's `ea734e178b8d4e0f7e29e868b454c30a409f28b28df4362b0a3cb21a097d6053`.
+The SHA-256 of the committed picture is
+`a2ee88f135bdf64b92b1eabbf8e60fc37940a605c62ced929d3c579af4f71d7d`. A picture drawn by the Rust renderer would not
+carry this record, and changing the picture without updating it fails that test.
 
 ## `upstream-docs.sha256`
 

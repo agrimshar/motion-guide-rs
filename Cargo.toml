@@ -17,10 +17,21 @@ bytemuck = { version = "=1.25.2", features = ["derive"] }
 pollster = "=1.0.3"
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "metal", "wgsl"] }
 
+# Test support only: runs the `render` command against a stand-in renderer so
+# failures can be forced without a GPU. It is skipped by an ordinary build or
+# install; the self dev-dependency turns its feature on for `cargo test`. The
+# shipped `motion-guide` binary has no way to name another renderer.
 [features]
-# Lets the test suite name a stand-in program in place of the renderer. Off in
-# every build of the tool; only the self dev-dependency below turns it on.
 stand-in-renderer = []
+
+[[bin]]
+name = "motion-guide-stand-in"
+path = "tests/support/stand_in_cli.rs"
+required-features = ["stand-in-renderer"]
+
+[[bin]]
+name = "motion-guide"
+path = "src/main.rs"
 
 [dev-dependencies]
 motion-guide = { path = ".", features = ["stand-in-renderer"] }

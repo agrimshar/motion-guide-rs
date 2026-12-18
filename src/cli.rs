@@ -155,7 +155,7 @@ mod tests {
             "render --shot 1 --shot 2",
             "render --start 1 --start 1",
             "render --frames 2 --frames 3",
-            "render --pass wire --pass clean",
+            "render --pass guide --pass guide",
             "render --out a.mp4 --out b.mp4",
             "doctor --shot 1",
             "info --out x.mp4",
@@ -201,6 +201,10 @@ mod tests {
             );
         }
         assert!(parse_line("render --pass guide").is_ok());
+        let error = parse_line("render --pass guide --pass guide")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--pass was given more than once"), "{error}");
     }
 
     #[test]

@@ -202,9 +202,9 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
     );
 
     let started = std::time::Instant::now();
-    let output = Command::new(CLI)
+    let output = Command::new(STAND_IN)
+        .arg(&helper)
         .arg("render")
-        .env(motion_guide::helper::RENDERER_OVERRIDE, &helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
         .env("PATH", path)
@@ -250,9 +250,9 @@ fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
         &dir,
         &format!("echo $$ > '{}'; exec sleep 60", encoder_pid.display()),
     );
-    let mut cli = Command::new(CLI)
+    let mut cli = Command::new(STAND_IN)
+        .arg(&helper)
         .arg("render")
-        .env(motion_guide::helper::RENDERER_OVERRIDE, &helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
         .env("PATH", path)

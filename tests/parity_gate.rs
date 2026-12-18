@@ -22,3 +22,21 @@ fn the_gate_rejects_frames_from_the_wrong_moment() {
     let late: Vec<_> = reference[10..].to_vec();
     assert_matches_reference(&late, &reference[..late.len()]);
 }
+
+// Intent: the references are the recorded capture of the pinned upstream
+// Metal renderer, not frames drawn by this crate: the picture's digest must be
+// the one the capture record in tests/data/README.md names.
+#[test]
+fn the_reference_picture_is_the_recorded_upstream_capture() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let record = std::fs::read_to_string(data.join("README.md")).unwrap();
+    assert!(
+        record.contains("M5 Max"),
+        "the capture record names no device"
+    );
+    let digest = common::sha256(&data.join("starter-guide-192x108.png"));
+    assert!(
+        record.contains(&format!("`{digest}`")),
+        "the picture's digest {digest} is not in the capture record"
+    );
+}
