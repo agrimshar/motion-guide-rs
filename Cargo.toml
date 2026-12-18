@@ -6,6 +6,7 @@ rust-version = "1.99"
 description = "Export the Starter film of the motion-guide through a verified Rust pipeline"
 license = "MIT"
 publish = false
+default-run = "motion-guide"
 
 [dependencies]
 ctrlc = { version = "=3.5.4", features = ["termination"] }

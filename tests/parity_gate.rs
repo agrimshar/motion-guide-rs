@@ -23,11 +23,12 @@ fn the_gate_rejects_frames_from_the_wrong_moment() {
     assert_matches_reference(&late, &reference[..late.len()]);
 }
 
-// Intent: the references are the recorded capture of the pinned upstream
-// Metal renderer, not frames drawn by this crate: the picture's digest must be
-// the one the capture record in tests/data/README.md names.
+// Intent: the committed picture is the one the capture record in
+// tests/data/README.md describes (pinned upstream Metal renderer, not this
+// crate). This is a digest comparison: it catches a changed picture, while
+// the record's helper and engine hashes tie it to the capture itself.
 #[test]
-fn the_reference_picture_is_the_recorded_upstream_capture() {
+fn the_reference_picture_matches_its_capture_record() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let record = std::fs::read_to_string(data.join("README.md")).unwrap();
     assert!(
