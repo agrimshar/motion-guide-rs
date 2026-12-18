@@ -306,10 +306,12 @@ fn spawn_pair(
 ) -> Result<()> {
     let range = request.resolved.range;
     let (layer, clean) = request.pass.arguments();
+    // The lock comes first: a signal handler holding it is already deleting
+    // the stage, and a file created meanwhile would survive that deletion.
+    let mut active = active();
     // Open both logs before spawning, so no failure can strand a child.
     let renderer_log = File::create(stage.join("renderer.log"))?;
     let encoder_log = File::create(stage.join("ffmpeg.log"))?;
-    let mut active = active();
     let mut renderer = Command::new(&helper.exe)
         .args([range.first, range.frames(), layer, u32::from(clean)].map(|n| n.to_string()))
         .current_dir(&helper.cwd)
@@ -521,10 +523,21 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
         export_seconds: (seconds_taken * 1e4).round() / 1e4,
     };
     let staged_json = stage.0.join("output.json");
-    fs::write(&staged_json, serde_json::to_string_pretty(&sidecar)? + "\n")?;
+    write_in_stage(
+        &staged_json,
+        &(serde_json::to_string_pretty(&sidecar)? + "\n"),
+    )?;
 
     publish(&staged_mp4, &staged_json, destination, &json_path)?;
     Ok(sidecar)
+}
+
+/// Write a file inside the stage under the signal lock, for the reason in
+/// `spawn_pair`: the handler deletes the stage while holding it.
+fn write_in_stage(path: &Path, text: &str) -> Result<()> {
+    let _held = active();
+    fs::write(path, text)?;
+    Ok(())
 }
 
 /// Link the MP4 and its sidecar into place, or neither. The lock is held so a
@@ -689,6 +702,40 @@ mod tests {
         let dir = worker.join().unwrap().unwrap();
         assert!(!dir.exists(), "Stage dropped its folder");
         assert!(nothing_registered());
+    }
+
+    // Intent: the signal handler deletes the stage while holding the registry
+    // lock, so no file may be created in the stage without holding it too.
+    #[test]
+    fn staged_files_are_created_only_under_the_signal_lock() {
+        let _serial = serial();
+        let scratch = Scratch::new("stage-writes");
+        let json = scratch.path("output.json");
+        let held = active();
+        let writer = {
+            let json = json.clone();
+            std::thread::spawn(move || write_in_stage(&json, "{}\n"))
+        };
+        let exe = scratch.script("helper.sh", "exit 0");
+        let spawner = {
+            let (stage, out) = (scratch.path(""), scratch.path("o.mp4"));
+            std::thread::spawn(move || {
+                let film = starter();
+                let _ = spawn_pair(&helper_at(exe), &request(&film, &out), &stage, &out, "true");
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!json.exists(), "sidecar written without the lock");
+        assert!(
+            !scratch.path("renderer.log").exists() && !scratch.path("ffmpeg.log").exists(),
+            "logs created without the lock"
+        );
+        drop(held);
+        writer.join().unwrap().unwrap();
+        spawner.join().unwrap();
+        assert!(json.exists() && scratch.path("renderer.log").exists());
+        let mut active = active();
+        reap_children(&mut active);
     }
 
     #[test]
