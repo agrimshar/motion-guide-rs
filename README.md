@@ -97,7 +97,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 `tests/export_pipeline.rs` forces failures with stand-in helpers, and
 `tests/native_export.rs` checks the same refusals through the default native
-renderer, including a Mac with no usable Metal adapter.
+renderer, including Metal excluded through `WGPU_BACKEND` on a working Mac
+(not a Mac that truly lacks a usable adapter).
 `tests/starter_journey.rs` runs both real renderers through the shared parity
 gate in `tests/common/parity.rs`: framing anchors at frames 0, 47, 48 and 95,
 more than 4 times the ball area at the cut, a mean difference under 2/255 per

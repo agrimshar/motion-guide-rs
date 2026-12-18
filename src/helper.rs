@@ -1,6 +1,8 @@
-//! The pinned C++ Starter renderer: building it, reading its shot table and
-//! its argument contract. The executable draws every frame and writes packed
-//! RGB24 to stdout; Rust never links to it.
+//! The programs that draw Starter frames and the protocol they share: the shot
+//! table with no arguments, packed RGB24 on stdout for `FIRST COUNT PASS CLEAN`.
+//! The pinned C++ renderer is built from the vendored source and launched as a
+//! separate executable; the native renderer is this crate's own executable. Rust
+//! never links to the C++ one.
 
 use crate::{
     error::{Error, Result},
@@ -101,7 +103,8 @@ pub struct Helper {
     pub exe: PathBuf,
     /// Arguments that come before the protocol's own.
     pub prefix: Vec<String>,
-    /// The helper loads its cached shader from its working directory.
+    /// The C++ helper loads its cached shader from this folder; the native
+    /// renderer does not use it.
     pub cwd: PathBuf,
     pub provenance: Value,
 }

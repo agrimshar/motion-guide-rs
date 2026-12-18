@@ -208,6 +208,15 @@ fn a_native_export_runs_with_only_ffmpeg_on_the_path() {
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     parity::assert_stream(&out, 2);
+    // The helper the exporter launched was this very executable, so no cached
+    // or vendored C++ renderer ran.
+    let side: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path("clip.json")).unwrap()).unwrap();
+    assert_eq!(side["renderer"]["kind"], "native-wgpu-metal");
+    assert_eq!(
+        side["renderer"]["executable_sha256"],
+        sha256(std::path::Path::new(CLI))
+    );
 }
 
 // Intent: the native renderer refuses what it cannot draw, and says so

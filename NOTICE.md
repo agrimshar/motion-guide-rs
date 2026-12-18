@@ -11,8 +11,9 @@ License.
 
 `vendor/cpp-motion-guide/` is the upstream tree at that commit, byte for byte,
 except for one omitted file: `docs/assets/alpine.webp`, a demo picture for the
-Alpine film that this port does not use. `motion-guide doctor` and every build
-verify the copied files against upstream's own `SHA256SUMS.txt`.
+Alpine film that this port does not use. `motion-guide doctor --renderer cpp`
+and every build of the C++ helper verify the copied files against upstream's
+own `SHA256SUMS.txt`; the native renderer does not read them.
 
 The native renderer (`src/native/`) is a Rust port of upstream's scene
 primitives, its Starter film and its Metal guide shader (`engine/preview.metal`),
