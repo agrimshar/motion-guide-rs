@@ -540,7 +540,9 @@ fn write_in_stage(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every file created inside the stage goes through here, with the lock held.
+/// The two logs and the sidecar are created here, with the lock held. The
+/// encoder creates the staged MP4 itself; the handler kills and reaps it
+/// before deleting the stage, so that file cannot outlive the deletion.
 fn create_in_stage(path: &Path) -> std::io::Result<File> {
     #[cfg(test)]
     tests::note_lock_state(path);
@@ -723,11 +725,11 @@ mod tests {
     }
 
     // Intent: the signal handler deletes the stage while holding the registry
-    // lock, so every file created in the stage must be created holding it too.
+    // lock, so the logs and the sidecar must be created holding it too.
     // The lock state is read where each file is created, on this thread, so
     // the test does not depend on scheduling.
     #[test]
-    fn staged_files_are_created_only_under_the_signal_lock() {
+    fn the_logs_and_sidecar_are_created_only_under_the_signal_lock() {
         let _serial = serial();
         let scratch = Scratch::new("stage-writes");
         CREATED.lock().unwrap().clear();
