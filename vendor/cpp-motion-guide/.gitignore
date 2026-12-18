@@ -1,0 +1,15 @@
+/.build/
+/renders/
+__pycache__/
+.vs/
+*.user
+*.obj
+*.dll
+*.exe
+*.pdb
+*.lib
+*.exp
+*.mp4
+*.mov
+.env
+.env.*

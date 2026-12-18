@@ -1,0 +1,287 @@
+//! Export behavior against stand-in helpers that speak the C++ helper's
+//! protocol, so failures can be forced without a GPU.
+//! Intent: the approved Stage 1 plan: verified MP4 and JSON sidecar, no
+//! overwrite, and no partial output after an invalid, failed or interrupted
+//! export.
+
+mod common;
+
+use common::*;
+use std::{fs, path::Path, process::Command, time::Duration};
+
+fn json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn assert_nothing_left(dir: &TempDir, out_folder: &str) {
+    assert_eq!(
+        dir.list(out_folder),
+        Vec::<String>::new(),
+        "files left in {out_folder}"
+    );
+}
+
+#[test]
+fn five_frames_export_with_exact_duration_and_a_matching_sidecar() {
+    require_ffmpeg();
+    let dir = TempDir::new("five-frames");
+    let helper = fake_helper(&dir, GREY_FRAMES);
+    let out = dir.path("out/clip.mp4");
+
+    let output = render(&helper, &out, &["--start", "45", "--frames", "5"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let side = json(&dir.path("out/clip.json"));
+    assert_eq!(side["schema"], "motion-guide.export.v1");
+    assert_eq!(side["mp4"]["sha256"], sha256(&out));
+    assert_eq!(side["mp4"]["bytes"], fs::metadata(&out).unwrap().len());
+    assert_eq!(side["mp4"]["file"], "clip.mp4");
+    assert_eq!(
+        side["upstream"]["commit"],
+        "59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d"
+    );
+    assert_eq!(side["adapter"], "Stand-in");
+    assert_eq!(side["renderer"]["kind"], "prebuilt-helper");
+    let range = &side["range"];
+    assert_eq!(
+        (
+            range["first"].as_u64(),
+            range["end"].as_u64(),
+            range["frames"].as_u64()
+        ),
+        (Some(45), Some(50), Some(5))
+    );
+    // Frame 47 is the last of shot 1 and frame 48 the first of shot 2.
+    assert_eq!(range["first_moment"]["shot"], 1);
+    assert_eq!(range["last_moment"]["frame"], 49);
+    assert_eq!(range["last_moment"]["shot"], 2);
+    assert_eq!(range["last_moment"]["local"], 1);
+    assert_eq!(side["film"]["shots"][1]["seconds"], 2.0);
+
+    let streams = probe(&out, "stream=codec_type,nb_read_frames,duration");
+    assert_eq!(streams["streams"].as_array().unwrap().len(), 1);
+    assert_eq!(streams["streams"][0]["nb_read_frames"], "5");
+    assert_eq!(streams["streams"][0]["duration"], "0.208333");
+    assert_eq!(
+        dir.list("out"),
+        ["clip.json", "clip.mp4"],
+        "staging folder was not removed"
+    );
+}
+
+#[test]
+fn an_existing_export_is_never_overwritten() {
+    require_ffmpeg();
+    let dir = TempDir::new("no-overwrite");
+    let helper = fake_helper(&dir, GREY_FRAMES);
+    let out = dir.path("clip.mp4");
+    assert!(render(&helper, &out, &["--frames", "2"]).status.success());
+    let (mp4, side) = (sha256(&out), sha256(&dir.path("clip.json")));
+
+    let again = render(&helper, &out, &["--frames", "3"]);
+    assert!(!again.status.success());
+    assert!(
+        stderr(&again).contains("Refusing to overwrite"),
+        "{}",
+        stderr(&again)
+    );
+    assert_eq!((sha256(&out), sha256(&dir.path("clip.json"))), (mp4, side));
+    assert_eq!(dir.list("."), ["clip.json", "clip.mp4", "helper.sh"]);
+}
+
+#[test]
+fn a_lone_sidecar_blocks_the_export_and_stays_untouched() {
+    require_ffmpeg();
+    let dir = TempDir::new("lone-sidecar");
+    let helper = fake_helper(&dir, GREY_FRAMES);
+    fs::write(dir.path("clip.json"), "keep me").unwrap();
+
+    let output = render(&helper, &dir.path("clip.mp4"), &["--frames", "1"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(dir.path("clip.json")).unwrap(),
+        "keep me"
+    );
+    assert_eq!(dir.list("."), ["clip.json", "helper.sh"]);
+}
+
+#[test]
+fn invalid_selections_fail_before_anything_is_written() {
+    require_ffmpeg();
+    let dir = TempDir::new("invalid-ranges");
+    let helper = fake_helper(&dir, GREY_FRAMES);
+    for args in [
+        ["--shot", "0"].as_slice(),
+        &["--shot", "3"],
+        &["--start", "95", "--frames", "2"],
+        &["--start", "-1"],
+        &["--start", "96"],
+        &["--frames", "0"],
+        &["--shot", "1", "--start", "3"],
+    ] {
+        let output = render(&helper, &dir.path("out/x.mp4"), args);
+        assert!(!output.status.success(), "accepted {args:?}");
+        assert!(
+            stderr(&output).starts_with("error:"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(!dir.path("out").exists(), "created output for {args:?}");
+    }
+}
+
+#[test]
+fn output_must_be_an_mp4() {
+    require_ffmpeg();
+    let dir = TempDir::new("not-mp4");
+    let helper = fake_helper(&dir, GREY_FRAMES);
+    let output = render(&helper, &dir.path("clip.mov"), &["--frames", "1"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("MP4"));
+    assert_eq!(dir.list("."), ["helper.sh"]);
+}
+
+#[test]
+fn a_renderer_that_fails_midway_leaves_no_output() {
+    require_ffmpeg();
+    let dir = TempDir::new("renderer-fails");
+    let helper = fake_helper(
+        &dir,
+        "head -c 12441600 /dev/zero; echo 'Frame 1: scene exploded' >&2; exit 3",
+    );
+    let output = render(&helper, &dir.path("out/x.mp4"), &["--frames", "4"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("Renderer failed"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stderr(&output).contains("scene exploded"),
+        "{}",
+        stderr(&output)
+    );
+    assert_nothing_left(&dir, "out");
+}
+
+#[test]
+fn a_renderer_that_stops_short_is_caught_by_verification() {
+    require_ffmpeg();
+    let dir = TempDir::new("renderer-short");
+    // Asked for 4 frames, writes 2 and claims success.
+    let helper = fake_helper(&dir, "head -c 12441600 /dev/zero | tr '\\000' '\\200'");
+    let output = render(&helper, &dir.path("out/x.mp4"), &["--frames", "4"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("2 decoded frames"),
+        "{}",
+        stderr(&output)
+    );
+    assert_nothing_left(&dir, "out");
+}
+
+#[test]
+fn an_encoder_that_fails_leaves_no_output_and_stops_the_renderer() {
+    require_ffmpeg();
+    let dir = TempDir::new("encoder-fails");
+    let helper = fake_helper(
+        &dir,
+        &format!(
+            "echo $$ > {}; {GREY_FRAMES}",
+            dir.path("renderer.pid").display()
+        ),
+    );
+    fs::create_dir(dir.path("bin")).unwrap();
+    fs::write(
+        dir.path("bin/ffmpeg"),
+        "#!/bin/sh\necho 'encoder exploded' >&2\nexit 1\n",
+    )
+    .unwrap();
+    Command::new("chmod")
+        .arg("+x")
+        .arg(dir.path("bin/ffmpeg"))
+        .status()
+        .unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+
+    let output = Command::new(CLI)
+        .args(["render", "--helper"])
+        .arg(&helper)
+        .args(["--frames", "2", "--out"])
+        .arg(dir.path("out/x.mp4"))
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("Encoder failed"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stderr(&output).contains("encoder exploded"),
+        "{}",
+        stderr(&output)
+    );
+    assert_nothing_left(&dir, "out");
+}
+
+fn process_exists(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[test]
+fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
+    require_ffmpeg();
+    let dir = TempDir::new("interrupted");
+    let pid_file = dir.path("renderer.pid");
+    let helper = fake_helper(
+        &dir,
+        &format!("echo $$ > '{}'; exec sleep 60", pid_file.display()),
+    );
+    let mut cli = Command::new(CLI)
+        .args(["render", "--helper"])
+        .arg(&helper)
+        .args(["--frames", "2", "--out"])
+        .arg(dir.path("out/x.mp4"))
+        .spawn()
+        .unwrap();
+
+    let mut staged = false;
+    for _ in 0..200 {
+        staged = dir
+            .list("out")
+            .iter()
+            .any(|n| n.starts_with(".motion-guide-stage-"))
+            && pid_file.exists();
+        if staged {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(staged, "export never reached its staging folder");
+    let renderer: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(process_exists(renderer));
+
+    // SAFETY: sends SIGINT to the child this test just started.
+    unsafe { libc::kill(cli.id() as i32, libc::SIGINT) };
+    let status = cli.wait().unwrap();
+    assert!(!status.success());
+    assert_nothing_left(&dir, "out");
+    for _ in 0..100 {
+        if !process_exists(renderer) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("renderer {renderer} still running after the interrupt");
+}
