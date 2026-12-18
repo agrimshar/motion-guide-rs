@@ -40,6 +40,18 @@ fn number(flag: &str, value: &str) -> Result<i64> {
         .map_err(|_| Error::new(format!("{flag} needs a whole number, not {value:?}")))
 }
 
+/// The clean, wire, depth and ids passes are not drawn yet. Refusing them here
+/// gives the reason before any output folder, FFmpeg or renderer is touched.
+fn unsupported_pass(pass: Pass) -> Result<Pass> {
+    match pass {
+        Pass::Guide => Ok(pass),
+        other => Err(Error::new(format!(
+            "The {} pass is not available yet; only the guide pass is drawn",
+            other.name()
+        ))),
+    }
+}
+
 /// Store a flag's value, refusing a second one: with `--shot 1 --shot 2` there
 /// is no telling which the user meant.
 fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<()> {
@@ -78,7 +90,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             ("render", "--frames") => {
                 once(&mut selection.frames, &flag, number(&flag, &value()?)?)?
             }
-            ("render", "--pass") => once(&mut pass, &flag, value()?.parse()?)?,
+            ("render", "--pass") => once(&mut pass, &flag, unsupported_pass(value()?.parse()?)?)?,
             ("render", "--out") => once(&mut out, &flag, value()?.into())?,
             _ => return Err(Error::new(format!("Unknown option {flag} for {name}"))),
         }
@@ -109,7 +121,7 @@ mod tests {
             pass,
             out,
             ..
-        } = parse_line("render --start 45 --frames 5 --pass wire --out a.mp4").unwrap()
+        } = parse_line("render --start 45 --frames 5 --pass guide --out a.mp4").unwrap()
         else {
             panic!("not a render command");
         };
@@ -121,7 +133,7 @@ mod tests {
                 frames: Some(5)
             }
         );
-        assert_eq!((pass, out), (Pass::Wire, Some(PathBuf::from("a.mp4"))));
+        assert_eq!((pass, out), (Pass::Guide, Some(PathBuf::from("a.mp4"))));
     }
 
     #[test]
@@ -173,6 +185,22 @@ mod tests {
                 "{line}: {error}"
             );
         }
+    }
+
+    // Intent: the four passes that are not drawn yet are refused by the
+    // parser, so the reason never depends on FFmpeg or the output path.
+    #[test]
+    fn passes_that_are_not_drawn_yet_are_refused_with_the_reason() {
+        for pass in ["clean", "wire", "depth", "ids"] {
+            let error = parse_line(&format!("render --pass {pass}"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!("The {pass} pass is not available yet")),
+                "{error}"
+            );
+        }
+        assert!(parse_line("render --pass guide").is_ok());
     }
 
     #[test]

@@ -1,0 +1,3 @@
+# Keep the two upstream guides byte for byte so their published checksums hold on any checkout.
+docs/upstream/WHITEOUT.md -text
+docs/upstream/BENCHMARK.md -text

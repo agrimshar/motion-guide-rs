@@ -16,3 +16,11 @@ sha2 = "=0.11.3"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 pollster = "=1.0.3"
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "metal", "wgsl"] }
+
+[features]
+# Lets the test suite name a stand-in program in place of the renderer. Off in
+# every build of the tool; only the self dev-dependency below turns it on.
+stand-in-renderer = []
+
+[dev-dependencies]
+motion-guide = { path = ".", features = ["stand-in-renderer"] }

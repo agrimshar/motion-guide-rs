@@ -353,6 +353,7 @@ dependencies = [
  "bytemuck",
  "ctrlc",
  "libc",
+ "motion-guide",
  "pollster",
  "serde",
  "serde_json",

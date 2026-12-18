@@ -82,20 +82,25 @@ pub struct Helper {
     pub provenance: Value,
 }
 
-/// Names a program that speaks the protocol and draws in place of the native
-/// renderer. It exists so tests can force renderer failures without a GPU; it
-/// is not part of the command line.
+/// Names a program that speaks the protocol and draws in place of the
+/// renderer, so tests can force renderer failures without a GPU. It exists
+/// only in builds with the `stand-in-renderer` feature, which only the test
+/// suite enables.
+#[cfg(feature = "stand-in-renderer")]
 pub const RENDERER_OVERRIDE: &str = "MOTION_GUIDE_RENDERER_EXE";
 
-/// The renderer to run: the override when set, otherwise this executable.
+/// The renderer `info` and `render` run: this executable, or under the
+/// `stand-in-renderer` feature the override when set.
 pub fn selected() -> Result<Helper> {
-    match std::env::var_os(RENDERER_OVERRIDE) {
-        Some(exe) => prebuilt(Path::new(&exe)),
-        None => native(),
+    #[cfg(feature = "stand-in-renderer")]
+    if let Some(exe) = std::env::var_os(RENDERER_OVERRIDE) {
+        return prebuilt(Path::new(&exe));
     }
+    native()
 }
 
 /// Use another program that speaks the protocol.
+#[cfg(feature = "stand-in-renderer")]
 pub fn prebuilt(exe: &Path) -> Result<Helper> {
     let exe = exe
         .canonicalize()

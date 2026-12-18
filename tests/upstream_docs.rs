@@ -1,7 +1,7 @@
 //! Intent: the plan keeps upstream's WHITEOUT.md and BENCHMARK.md word for
-//! word in docs/upstream/, checked against the SHA-256 values upstream
-//! publishes (kept in tests/data/upstream-docs.sha256), and keeps the MIT
-//! notice and the upstream pin in the repository.
+//! word in docs/upstream/ and the complete MIT license in LICENSE, each checked
+//! against the SHA-256 values upstream publishes (kept in
+//! tests/data/upstream-docs.sha256), and keeps the upstream pin in the notice.
 
 mod common;
 
@@ -24,23 +24,59 @@ fn published() -> Vec<(String, String)> {
 }
 
 #[test]
-fn whiteout_and_benchmark_match_upstreams_published_digests() {
+fn the_kept_upstream_files_match_upstreams_published_digests() {
     let sums = published();
     let names: Vec<_> = sums.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(names, ["BENCHMARK.md", "WHITEOUT.md"]);
+    assert_eq!(names, ["BENCHMARK.md", "WHITEOUT.md", "LICENSE"]);
     for (digest, name) in sums {
-        assert_eq!(
-            sha256(&root("docs/upstream").join(&name)),
-            digest,
-            "docs/upstream/{name} differs from upstream"
-        );
+        let file = match name.as_str() {
+            "LICENSE" => root("LICENSE"),
+            _ => root("docs/upstream").join(&name),
+        };
+        assert_eq!(sha256(&file), digest, "{name} differs from upstream");
+    }
+}
+
+/// GitHub's anchor for a heading: lowercase, spaces to hyphens, punctuation dropped.
+fn slug(heading: &str) -> String {
+    heading
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
+// Intent: moving the guides must not break their relative links, so each one
+// resolves to a file here and, with an anchor, to a heading in it.
+#[test]
+fn the_relative_links_of_the_kept_guides_resolve() {
+    let folder = root("docs/upstream");
+    for name in ["WHITEOUT.md", "BENCHMARK.md"] {
+        let text = fs::read_to_string(folder.join(name)).unwrap();
+        for target in text.split("](").skip(1) {
+            let target = target.split(')').next().unwrap();
+            if target.starts_with("http") || target.starts_with('#') {
+                continue;
+            }
+            let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let linked = fs::read_to_string(folder.join(file))
+                .unwrap_or_else(|_| panic!("{name} links to missing {file}"));
+            assert!(
+                anchor.is_empty()
+                    || linked
+                        .lines()
+                        .any(|line| line.starts_with('#') && slug(line) == anchor),
+                "{name} links to {file}#{anchor}, which has no such heading"
+            );
+        }
     }
 }
 
 #[test]
-fn the_mit_notice_and_the_upstream_pin_stay_in_the_repository() {
-    let license = fs::read_to_string(root("LICENSE")).unwrap();
-    assert!(license.starts_with("MIT License\n\nCopyright (c) 2026 Chase AI"));
+fn the_notice_names_the_upstream_pin() {
     let notice = fs::read_to_string(root("NOTICE.md")).unwrap();
     assert!(notice.contains(upstream::COMMIT));
     assert!(notice.contains(upstream::REPOSITORY));

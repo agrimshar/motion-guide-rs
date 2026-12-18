@@ -73,7 +73,7 @@ fn encoder_checks() -> Vec<Check> {
 /// The renderer needs only the encoder tools and a Metal device.
 fn run_native() -> Vec<Check> {
     let mut checks = encoder_checks();
-    let drawn = helper::selected().and_then(|native| {
+    let drawn = helper::native().and_then(|native| {
         let table = helper::film(&native)?;
         let adapter = metal_frame(&native)?;
         Ok(format!(
