@@ -21,7 +21,9 @@ def main():
     import guide
     import mac_guide
 
-    guide.cache = Path(cache)
+    # Upstream runs the built executable from inside the cache, so the path
+    # must not depend on the working directory.
+    guide.cache = Path(cache).resolve()
     with contextlib.redirect_stdout(sys.stderr):
         target, record = mac_guide.build(film, "metal")
     print(json.dumps({"executable": str(target), "record": record}))

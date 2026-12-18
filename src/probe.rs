@@ -24,6 +24,11 @@ pub struct Stream {
     pub nb_read_frames: String,
     #[serde(default)]
     pub duration: String,
+    /// Exact length in `time_base` ticks; `duration` is only its rounding.
+    #[serde(default)]
+    pub duration_ts: i64,
+    #[serde(default)]
+    pub time_base: String,
     #[serde(default)]
     pub color_space: String,
     #[serde(default)]
@@ -46,10 +51,22 @@ pub struct Expected {
     pub frames: u32,
 }
 
-pub const SHOW_ENTRIES: &str = "stream=codec_type,codec_name,pix_fmt,width,height,r_frame_rate,avg_frame_rate,nb_read_frames,duration,color_space,color_primaries,color_transfer";
+pub const SHOW_ENTRIES: &str = "stream=codec_type,codec_name,pix_fmt,width,height,r_frame_rate,avg_frame_rate,nb_read_frames,duration,duration_ts,time_base,color_space,color_primaries,color_transfer";
 
 pub fn parse(json: &str) -> Result<Vec<Stream>> {
     Ok(serde_json::from_str::<Probe>(json)?.streams)
+}
+
+/// duration_ts * num / den seconds equals frames / fps, in integers.
+fn lasts_exactly(stream: &Stream, expected: Expected) -> bool {
+    let Some((num, den)) = stream.time_base.split_once('/') else {
+        return false;
+    };
+    let (Ok(num), Ok(den)) = (num.parse::<i128>(), den.parse::<i128>()) else {
+        return false;
+    };
+    i128::from(stream.duration_ts) * num * i128::from(expected.fps)
+        == i128::from(expected.frames) * den
 }
 
 /// Exactly one stream, and it is the video: a silent file has no audio track.
@@ -61,8 +78,6 @@ pub fn verify(streams: &[Stream], expected: Expected) -> Result<Stream> {
         )));
     };
     let rate = format!("{}/1", expected.fps);
-    let duration: f64 = stream.duration.parse().unwrap_or(f64::NAN);
-    let wanted = f64::from(expected.frames) / f64::from(expected.fps);
     let mut problems = Vec::new();
     let mut require = |ok: bool, what: String| {
         if !ok {
@@ -98,8 +113,11 @@ pub fn verify(streams: &[Stream], expected: Expected) -> Result<Stream> {
         format!("{} decoded frames", stream.nb_read_frames),
     );
     require(
-        (duration - wanted).abs() <= 1e-5,
-        format!("duration {}", stream.duration),
+        lasts_exactly(stream, expected),
+        format!(
+            "duration {} ({} ticks of {})",
+            stream.duration, stream.duration_ts, stream.time_base
+        ),
     );
     for (label, value) in [
         ("color space", &stream.color_space),
@@ -123,7 +141,7 @@ mod tests {
     use super::*;
 
     // ffprobe's JSON for the pinned Starter export, as printed.
-    const STARTER_VIDEO: &str = r#"{"streams":[{"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"pix_fmt":"yuv420p","color_space":"bt709","color_transfer":"bt709","color_primaries":"bt709","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"4.000000","nb_read_frames":"96"}]}"#;
+    const STARTER_VIDEO: &str = r#"{"streams":[{"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"pix_fmt":"yuv420p","color_space":"bt709","color_transfer":"bt709","color_primaries":"bt709","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"4.000000","duration_ts":49152,"time_base":"1/12288","nb_read_frames":"96"}]}"#;
     const EXPECTED: Expected = Expected {
         width: 1920,
         height: 1080,
@@ -144,7 +162,13 @@ mod tests {
     fn rejects_each_mismatch_by_name() {
         let cases = [
             ("\"96\"", "\"95\"", "95 decoded frames"),
-            ("\"4.000000\"", "\"4.041667\"", "duration 4.041667"),
+            (
+                "49152",
+                "49664",
+                "duration 4.000000 (49664 ticks of 1/12288)",
+            ),
+            ("\"1/12288\"", "\"1/12000\"", "ticks of 1/12000"),
+            ("\"1/12288\"", "\"12288\"", "ticks of 12288"),
             ("\"yuv420p\"", "\"yuv444p\"", "pixel format yuv444p"),
             ("1080", "720", "size 1920x720"),
             ("\"24/1\",\"avg", "\"25/1\",\"avg", "frame rate 25/1"),

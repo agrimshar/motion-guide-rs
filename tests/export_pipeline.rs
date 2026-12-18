@@ -181,33 +181,19 @@ fn a_renderer_that_stops_short_is_caught_by_verification() {
 }
 
 #[test]
-fn an_encoder_that_fails_leaves_no_output_and_stops_the_renderer() {
+fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
     require_ffmpeg();
     let dir = TempDir::new("encoder-fails");
+    let pid_file = dir.path("renderer.pid");
+    // The renderer never writes, so it cannot learn of the failure from a
+    // closed pipe: the CLI itself has to stop it.
     let helper = fake_helper(
         &dir,
-        &format!(
-            "echo $$ > {}; {GREY_FRAMES}",
-            dir.path("renderer.pid").display()
-        ),
+        &format!("echo $$ > '{}'; exec sleep 60", pid_file.display()),
     );
-    fs::create_dir(dir.path("bin")).unwrap();
-    fs::write(
-        dir.path("bin/ffmpeg"),
-        "#!/bin/sh\necho 'encoder exploded' >&2\nexit 1\n",
-    )
-    .unwrap();
-    Command::new("chmod")
-        .arg("+x")
-        .arg(dir.path("bin/ffmpeg"))
-        .status()
-        .unwrap();
-    let path = format!(
-        "{}:{}",
-        dir.path("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
+    let path = path_with_ffmpeg_stub(&dir, "echo 'encoder exploded' >&2\nexit 1");
 
+    let started = std::time::Instant::now();
     let output = Command::new(CLI)
         .args(["render", "--helper"])
         .arg(&helper)
@@ -216,6 +202,10 @@ fn an_encoder_that_fails_leaves_no_output_and_stops_the_renderer() {
         .env("PATH", path)
         .output()
         .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "waited for the renderer"
+    );
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("Encoder failed"),
@@ -228,60 +218,45 @@ fn an_encoder_that_fails_leaves_no_output_and_stops_the_renderer() {
         stderr(&output)
     );
     assert_nothing_left(&dir, "out");
-}
-
-fn process_exists(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    assert!(
+        exits_soon(wait_for_pid(&pid_file)),
+        "renderer still running"
+    );
 }
 
 #[test]
 fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
-    require_ffmpeg();
     let dir = TempDir::new("interrupted");
-    let pid_file = dir.path("renderer.pid");
+    let renderer_pid = dir.path("renderer.pid");
+    let encoder_pid = dir.path("encoder.pid");
     let helper = fake_helper(
         &dir,
-        &format!("echo $$ > '{}'; exec sleep 60", pid_file.display()),
+        &format!("echo $$ > '{}'; exec sleep 60", renderer_pid.display()),
+    );
+    let path = path_with_ffmpeg_stub(
+        &dir,
+        &format!("echo $$ > '{}'; exec sleep 60", encoder_pid.display()),
     );
     let mut cli = Command::new(CLI)
         .args(["render", "--helper"])
         .arg(&helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
+        .env("PATH", path)
         .spawn()
         .unwrap();
 
-    let mut staged = false;
-    for _ in 0..200 {
-        staged = dir
-            .list("out")
+    let (renderer, encoder) = (wait_for_pid(&renderer_pid), wait_for_pid(&encoder_pid));
+    assert!(
+        dir.list("out")
             .iter()
             .any(|n| n.starts_with(".motion-guide-stage-"))
-            && pid_file.exists();
-        if staged {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(staged, "export never reached its staging folder");
-    let renderer: i32 = fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    assert!(process_exists(renderer));
+    );
 
     // SAFETY: sends SIGINT to the child this test just started.
     unsafe { libc::kill(cli.id() as i32, libc::SIGINT) };
-    let status = cli.wait().unwrap();
-    assert!(!status.success());
+    assert!(!cli.wait().unwrap().success());
     assert_nothing_left(&dir, "out");
-    for _ in 0..100 {
-        if !process_exists(renderer) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("renderer {renderer} still running after the interrupt");
+    assert!(exits_soon(renderer), "renderer {renderer} still running");
+    assert!(exits_soon(encoder), "encoder {encoder} still running");
 }

@@ -7,7 +7,6 @@
 
 use super::probe;
 use std::{
-    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
@@ -43,13 +42,24 @@ pub fn decode(mp4: &Path) -> Vec<Vec<u8>> {
     frames(output.stdout)
 }
 
-/// The reference every renderer is compared with: the packed 1920 x 1080 RGB
-/// frames the pinned C++ Metal helper wrote, encoded by a plain FFmpeg
-/// command that does not go through this crate, then decoded like the file
-/// under test so both carry the same compression.
-pub fn reference_from_raw(raw: &[u8], fps: u32, scratch: &Path) -> Vec<Vec<u8>> {
+/// The reference every renderer is compared with: the frames the pinned C++
+/// Metal helper writes, piped straight into a plain FFmpeg command that does
+/// not go through this crate, then decoded like the file under test so both
+/// carry the same compression. `renderer` is the helper command with its
+/// arguments; it must draw `frames` frames.
+pub fn reference_from_renderer(
+    renderer: &mut Command,
+    fps: u32,
+    frames: usize,
+    scratch: &Path,
+) -> Vec<Vec<u8>> {
     let mp4 = scratch.join("reference.mp4");
-    let mut child = Command::new("ffmpeg")
+    let mut helper = renderer
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let encoder = Command::new("ffmpeg")
         .args([
             "-v",
             "error",
@@ -81,15 +91,17 @@ pub fn reference_from_raw(raw: &[u8], fps: u32, scratch: &Path) -> Vec<Vec<u8>> 
             "bt709",
         ])
         .arg(&mp4)
-        .stdin(Stdio::piped())
-        .spawn()
+        .stdin(Stdio::from(helper.stdout.take().unwrap()))
+        .status()
         .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let input = raw.to_vec();
-    let feeder = std::thread::spawn(move || stdin.write_all(&input).unwrap());
-    assert!(child.wait().unwrap().success());
-    feeder.join().unwrap();
-    decode(&mp4)
+    assert!(
+        helper.wait().unwrap().success(),
+        "reference renderer failed"
+    );
+    assert!(encoder.success(), "reference encoder failed");
+    let decoded = decode(&mp4);
+    assert_eq!(decoded.len(), frames, "reference frame count");
+    decoded
 }
 
 /// Orange ball pixels: count and centroid on the 192 x 108 grid.
@@ -117,9 +129,10 @@ pub fn mean_abs_difference(a: &[u8], b: &[u8]) -> f64 {
 }
 
 /// One H.264 yuv420p BT.709 1920 x 1080 video stream, no audio, `frames`
-/// frames at 1/24 s steps, lasting exactly frames / 24 seconds.
+/// frames at 24 fps, lasting exactly frames / 24 seconds: stream duration and
+/// every presentation timestamp are checked as integers in the time base.
 pub fn assert_stream(mp4: &Path, frames: usize) {
-    let entries = "stream=codec_type,codec_name,pix_fmt,width,height,r_frame_rate,nb_read_frames,duration,color_space,color_primaries,color_transfer";
+    let entries = "stream=codec_type,codec_name,pix_fmt,width,height,r_frame_rate,nb_read_frames,duration_ts,time_base,color_space,color_primaries,color_transfer";
     let streams = probe(mp4, entries)["streams"].as_array().unwrap().clone();
     assert_eq!(
         streams.len(),
@@ -141,26 +154,32 @@ pub fn assert_stream(mp4: &Path, frames: usize) {
     for key in ["color_space", "color_primaries", "color_transfer"] {
         assert_eq!(text(key), "bt709", "{key}");
     }
-    let duration: f64 = text("duration").parse().unwrap();
-    assert!(
-        (duration - frames as f64 / 24.0).abs() < 1e-5,
-        "duration {duration}"
+    let time_base = text("time_base");
+    let (num, den) = time_base.split_once('/').unwrap();
+    let (num, den): (i128, i128) = (num.parse().unwrap(), den.parse().unwrap());
+    // ticks * num / den seconds == frames / 24, so a frame is den / (24 * num) ticks.
+    let ticks = i128::from(s["duration_ts"].as_i64().unwrap());
+    assert_eq!(
+        ticks * num * 24,
+        frames as i128 * den,
+        "duration {ticks} ticks of {time_base}"
     );
 
-    let packets = probe(mp4, "packet=pts_time")["packets"]
+    let packets = probe(mp4, "packet=pts")["packets"]
         .as_array()
         .unwrap()
         .clone();
-    let mut times: Vec<f64> = packets
+    let mut pts: Vec<i128> = packets
         .iter()
-        .map(|p| p["pts_time"].as_str().unwrap().parse().unwrap())
+        .map(|p| i128::from(p["pts"].as_i64().unwrap()))
         .collect();
-    times.sort_by(f64::total_cmp);
-    assert_eq!(times.len(), frames);
-    for pair in times.windows(2) {
-        assert!(
-            (pair[1] - pair[0] - 1.0 / 24.0).abs() < 1e-4,
-            "frame spacing {pair:?}"
+    pts.sort();
+    assert_eq!(pts.len(), frames);
+    for (index, pts) in pts.iter().enumerate() {
+        assert_eq!(
+            pts * num * 24,
+            index as i128 * den,
+            "frame {index} presented at {pts} of {time_base}"
         );
     }
 }
@@ -188,25 +207,38 @@ pub fn assert_framing(decoded: &[Vec<u8>]) {
     );
 }
 
+/// In an export of frames 45..50, positions 2 and 3 are global frames 47 and
+/// 48: the cut from the Wide lens to the closer Track lens.
+pub fn assert_framing_across_cut(clip: &[Vec<u8>]) {
+    let (before, after) = (ball(&clip[2]).0, ball(&clip[3]).0);
+    assert!(
+        after > 4 * before,
+        "ball area {before} -> {after} across the cut"
+    );
+}
+
 /// Every downscaled frame of `decoded` is within 2/255 on average of the
-/// same frame of the reference.
-pub fn assert_matches_reference(decoded: &[Vec<u8>], reference: &[Vec<u8>]) {
+/// same frame of `reference`. Returns the worst frame's difference.
+pub fn assert_matches_reference(decoded: &[Vec<u8>], reference: &[Vec<u8>]) -> f64 {
     assert_eq!(decoded.len(), reference.len(), "frame count");
+    let mut worst = 0.0f64;
     for (index, (a, b)) in decoded.iter().zip(reference).enumerate() {
         let difference = mean_abs_difference(a, b);
         assert!(
             difference < 2.0,
             "frame {index}: mean difference {difference:.3}/255"
         );
+        worst = worst.max(difference);
     }
+    worst
 }
 
 /// The whole gate for the full 96-frame Starter export.
-pub fn assert_full_starter(mp4: &Path, reference: &[Vec<u8>]) -> Vec<Vec<u8>> {
+pub fn assert_full_starter(mp4: &Path, reference: &[Vec<u8>]) -> (Vec<Vec<u8>>, f64) {
     assert_stream(mp4, 96);
     let decoded = decode(mp4);
     assert_eq!(decoded.len(), 96);
     assert_framing(&decoded);
-    assert_matches_reference(&decoded, reference);
-    decoded
+    let worst = assert_matches_reference(&decoded, reference);
+    (decoded, worst)
 }

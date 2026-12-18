@@ -9,9 +9,10 @@ verification and metadata. Mac (Apple Silicon) only, local only.
 ## What you need
 
 Rust (pinned in `rust-toolchain.toml`), Python 3.9 or newer, Apple command line
-tools with a Metal-capable Mac, and FFmpeg with `libx264` plus `ffprobe` on
-`PATH`. `motion-guide doctor` checks all of it, builds the renderer and draws
-one frame.
+tools with a Metal-capable Mac, and `ffmpeg` (with `libx264`) and `ffprobe`
+found on `PATH`. Any such build works, whether from a package manager or a
+static download; this repository does not bundle or install them.
+`motion-guide doctor` checks all of it, builds the renderer and draws one frame.
 
 ## Use
 
@@ -21,7 +22,7 @@ cargo run --release -- info                       # frame rate and shot table
 cargo run --release -- render                     # whole film, renders/starter/starter-guide.mp4
 cargo run --release -- render --shot 2            # shot 2 alone (shots count from 1)
 cargo run --release -- render --start 45 --frames 5   # frames 45..50 (frames count from 0)
-cargo run --release -- render --pass wire --out wire.mp4
+cargo run --release -- render --pass wire --out renders/starter/wire.mp4
 ```
 
 Each export writes `NAME.mp4` and `NAME.json` together. Nothing is overwritten:
@@ -37,6 +38,19 @@ progress), encoder settings, the probe result and the MP4's SHA-256.
 
 `--helper EXE` uses an already built helper; `--cache-dir DIR` moves the
 helper build (default `.build`).
+
+## Making your own video guide
+
+This port exports the Starter film only; it does not yet build your own scenes.
+To author a film of your own, work in a separate copy of the upstream project
+(`vendor/cpp-motion-guide/` is the pinned source; copy it elsewhere rather than
+editing it here). Open that copy in a coding assistant such as Codex or Claude
+Code, as upstream's README describes. Give it your shot list and the prompt in
+[`PROMPT.txt`](vendor/cpp-motion-guide/PROMPT.txt), and follow
+[`docs/DIRECTING.md`](vendor/cpp-motion-guide/docs/DIRECTING.md) and
+[`WORKFLOW.md`](vendor/cpp-motion-guide/WORKFLOW.md) for the shot list, camera
+and edit workflow. You record your own footage and sound; the silent guide
+exports here are for timing and framing only.
 
 ## Tests
 

@@ -18,9 +18,9 @@ use std::{
     fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::Mutex,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub const SCHEMA: &str = "motion-guide.export.v1";
@@ -28,14 +28,19 @@ const CRF: u32 = 14;
 const PRESET: &str = "fast";
 const LOG_TAIL: usize = 2000;
 
+/// Everything a signal handler must undo. Children are owned here, not by
+/// PID, so a handler can never signal a reaped process or miss one that was
+/// spawned a moment earlier: spawning, registering and publishing all hold the
+/// lock, which makes a signal wait for them.
 struct Active {
     stage: Option<PathBuf>,
-    pids: Vec<u32>,
+    /// The renderer, then the encoder.
+    children: Vec<Child>,
 }
 
 static ACTIVE: Mutex<Active> = Mutex::new(Active {
     stage: None,
-    pids: Vec::new(),
+    children: Vec::new(),
 });
 
 fn active() -> std::sync::MutexGuard<'static, Active> {
@@ -44,14 +49,20 @@ fn active() -> std::sync::MutexGuard<'static, Active> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn reap_children(active: &mut Active) {
+    for child in active.children.drain(..).rev() {
+        let mut child = child;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 /// Stop the renderer and encoder, delete the staging folder and exit. Run on
-/// SIGINT and SIGTERM, when no destructor will.
+/// SIGINT and SIGTERM, when no destructor will. Publication holds the lock, so
+/// a signal during it waits: the MP4 and sidecar then both exist or neither.
 pub fn abandon_on_signal() -> ! {
     let mut active = active();
-    for pid in active.pids.drain(..) {
-        // SAFETY: kill(2) takes plain integers and has no memory effects.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    }
+    reap_children(&mut active);
     if let Some(stage) = active.stage.take() {
         let _ = fs::remove_dir_all(stage);
     }
@@ -81,7 +92,9 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        active().stage = None;
+        let mut active = active();
+        reap_children(&mut active);
+        active.stage = None;
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -279,22 +292,20 @@ pub fn tool_version(tool: &str) -> Result<String> {
         .ok_or_else(|| Error::new(format!("{tool} -version failed")))
 }
 
-fn spawn_pair(
-    helper: &Helper,
-    request: &Request,
-    stage: &Path,
-    out: &Path,
-) -> Result<(Child, Child)> {
+fn spawn_pair(helper: &Helper, request: &Request, stage: &Path, out: &Path) -> Result<()> {
     let range = request.resolved.range;
     let (layer, clean) = request.pass.arguments();
+    // Open both logs before spawning, so no failure can strand a child.
+    let renderer_log = File::create(stage.join("renderer.log"))?;
+    let encoder_log = File::create(stage.join("ffmpeg.log"))?;
+    let mut active = active();
     let mut renderer = Command::new(&helper.exe)
         .args([range.first, range.frames(), layer, u32::from(clean)].map(|n| n.to_string()))
         .current_dir(&helper.cwd)
         .stdout(Stdio::piped())
-        .stderr(File::create(stage.join("renderer.log"))?)
+        .stderr(renderer_log)
         .spawn()
         .map_err(|e| Error::new(format!("Cannot run helper {}: {e}", helper.exe.display())))?;
-    active().pids.push(renderer.id());
     let pipe = renderer.stdout.take().expect("renderer stdout is piped");
     // The Command is a temporary, so the encoder holds the only read end and
     // the renderer sees a closed pipe if the encoder dies.
@@ -302,12 +313,12 @@ fn spawn_pair(
         .args(ffmpeg_arguments(request.film.fps, out))
         .stdin(Stdio::from(pipe))
         .stdout(Stdio::null())
-        .stderr(File::create(stage.join("ffmpeg.log"))?)
+        .stderr(encoder_log)
         .spawn();
     match encoder {
         Ok(encoder) => {
-            active().pids.push(encoder.id());
-            Ok((renderer, encoder))
+            active.children.extend([renderer, encoder]);
+            Ok(())
         }
         Err(e) => {
             let _ = renderer.kill();
@@ -315,6 +326,25 @@ fn spawn_pair(
             Err(Error::new(format!("Cannot run ffmpeg: {e}")))
         }
     }
+}
+
+fn wait_child(index: usize) -> Result<ExitStatus> {
+    loop {
+        if let Some(status) = active().children[index].try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Wait for the encoder, then the renderer. A failed encoder reads nothing
+/// more, so the renderer is stopped rather than waited for.
+fn wait_pair() -> Result<(ExitStatus, ExitStatus)> {
+    let encoded = wait_child(1)?;
+    if !encoded.success() {
+        let _ = active().children[0].kill();
+    }
+    Ok((wait_child(0)?, encoded))
 }
 
 fn probe_file(path: &Path, expected: Expected) -> Result<probe::Stream> {
@@ -383,10 +413,8 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     let stage = Stage::create(folder)?;
     let staged_mp4 = stage.0.join("output.mp4");
     let started = Instant::now();
-    let (mut renderer, mut encoder) = spawn_pair(helper, request, &stage.0, &staged_mp4)?;
-    let encoded = encoder.wait()?;
-    let rendered = renderer.wait()?;
-    active().pids.clear();
+    spawn_pair(helper, request, &stage.0, &staged_mp4)?;
+    let (rendered, encoded) = wait_pair()?;
     let seconds_taken = started.elapsed().as_secs_f64();
 
     let renderer_log = tail(&stage.0.join("renderer.log"));
@@ -471,12 +499,18 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     let staged_json = stage.0.join("output.json");
     fs::write(&staged_json, serde_json::to_string_pretty(&sidecar)? + "\n")?;
 
-    link_new(&staged_mp4, destination)?;
-    if let Err(error) = link_new(&staged_json, &json_path) {
-        let _ = fs::remove_file(destination);
-        return Err(error);
-    }
+    publish(&staged_mp4, &staged_json, destination, &json_path)?;
     Ok(sidecar)
+}
+
+/// Link the MP4 and its sidecar into place, or neither. The lock is held so a
+/// signal cannot land between the two links.
+fn publish(staged_mp4: &Path, staged_json: &Path, mp4: &Path, json: &Path) -> Result<()> {
+    let _publishing = active();
+    link_new(staged_mp4, mp4)?;
+    link_new(staged_json, json).inspect_err(|_| {
+        let _ = fs::remove_file(mp4);
+    })
 }
 
 impl Sidecar {

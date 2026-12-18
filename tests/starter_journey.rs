@@ -6,32 +6,16 @@ mod common;
 
 use common::{parity, *};
 use motion_guide::helper;
-use std::{
-    fs,
-    io::Read,
-    process::{Command, Stdio},
-};
+use std::{fs, process::Command};
 
-/// The raw frames the C++ helper writes, straight from its own stdout.
-fn raw_frames(first: u32, count: u32) -> Vec<u8> {
+/// The pinned C++ helper drawing `count` frames from `first`, for the reference.
+fn helper_command(first: u32, count: u32) -> Command {
     let built = helper::build(&helper::default_cache()).unwrap();
-    let mut child = Command::new(&built.exe)
+    let mut command = Command::new(&built.exe);
+    command
         .args([first, count, 0, 0].map(|n| n.to_string()))
-        .current_dir(&built.cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut bytes = Vec::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_end(&mut bytes)
-        .unwrap();
-    assert!(child.wait().unwrap().success());
-    assert_eq!(bytes.len(), count as usize * FRAME_BYTES);
-    bytes
+        .current_dir(&built.cwd);
+    command
 }
 
 fn export(dir: &TempDir, name: &str, args: &[&str]) -> std::path::PathBuf {
@@ -51,10 +35,11 @@ fn export(dir: &TempDir, name: &str, args: &[&str]) -> std::path::PathBuf {
 fn starter_exports_pass_the_parity_gate() {
     require_ffmpeg();
     let dir = TempDir::new("starter-journey");
-    let reference = parity::reference_from_raw(&raw_frames(0, 96), 24, &dir.0);
+    let reference = parity::reference_from_renderer(&mut helper_command(0, 96), 24, 96, &dir.0);
 
     let full = export(&dir, "full.mp4", &[]);
-    let decoded = parity::assert_full_starter(&full, &reference);
+    let (decoded, full_worst) = parity::assert_full_starter(&full, &reference);
+    println!("full export: worst frame difference {full_worst:.4}/255 against the C++ reference");
 
     let side: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.path("full.json")).unwrap()).unwrap();
@@ -70,13 +55,22 @@ fn starter_exports_pass_the_parity_gate() {
     parity::assert_stream(&track, 48);
     let alone = parity::decode(&track);
     assert_eq!(alone.len(), 48);
-    parity::assert_matches_reference(&alone, &reference[48..]);
+    let alone_worst = parity::assert_matches_reference(&alone, &reference[48..]);
+    // The standalone shot must also match the same frames of the full export.
+    let alone_vs_full = parity::assert_matches_reference(&alone, &decoded[48..]);
+    println!("shot 2: worst {alone_worst:.4} vs C++ reference, {alone_vs_full:.4} vs full export");
     assert!(parity::ball(&alone[0]).0 > 4 * parity::ball(&decoded[47]).0);
 
     // Frames 45-49 span the cut between the 34 mm and 41 mm lenses.
     let cut = export(&dir, "cut.mp4", &["--start", "45", "--frames", "5"]);
     parity::assert_stream(&cut, 5);
-    parity::assert_matches_reference(&parity::decode(&cut), &reference[45..50]);
+    let cut_frames = parity::decode(&cut);
+    let cut_worst = parity::assert_matches_reference(&cut_frames, &reference[45..50]);
+    let cut_vs_full = parity::assert_matches_reference(&cut_frames, &decoded[45..50]);
+    println!(
+        "frames 45-49: worst {cut_worst:.4} vs C++ reference, {cut_vs_full:.4} vs full export"
+    );
+    parity::assert_framing_across_cut(&cut_frames);
     let cut_side: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.path("cut.json")).unwrap()).unwrap();
     assert_eq!(cut_side["range"]["last_moment"]["shot"], 2);
@@ -120,4 +114,22 @@ fn doctor_reports_every_tool_ok() {
             "{name} missing:\n{text}"
         );
     }
+}
+
+/// Upstream's launcher runs the built executable from inside its cache; a
+/// relative --cache-dir from a fresh folder must still build and list shots.
+#[test]
+fn a_fresh_relative_cache_dir_builds_and_lists_the_shots() {
+    let dir = TempDir::new("relative-cache");
+    let output = Command::new(CLI)
+        .args(["info", "--cache-dir", "cold-cache"])
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("02     48    48 frames   Track"));
+    assert!(
+        !dir.list("cold-cache").is_empty(),
+        "nothing was built in the relative cache"
+    );
 }

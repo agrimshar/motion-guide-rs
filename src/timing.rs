@@ -128,8 +128,9 @@ impl Film {
             if selection.start.is_some() || selection.frames.is_some() {
                 return Err(Error::new("Choose --shot or a frame range, not both"));
             }
-            let chosen = usize::try_from(shot - 1)
+            let chosen = usize::try_from(shot)
                 .ok()
+                .and_then(|number| number.checked_sub(1))
                 .and_then(|index| self.shots.get(index))
                 .ok_or_else(|| {
                     Error::new(format!(
@@ -146,8 +147,13 @@ impl Film {
             });
         }
         let start = selection.start.unwrap_or(0);
-        let count = selection.frames.unwrap_or(total - start);
-        if start < 0 || count < 1 || start >= total || count > total - start {
+        // Compare before subtracting: the inputs are any i64 the user typed.
+        let count = selection.frames.unwrap_or(if (0..total).contains(&start) {
+            total - start
+        } else {
+            0
+        });
+        if !(0..total).contains(&start) || count < 1 || count > total - start {
             return Err(Error::new(format!(
                 "Frame range start {start}, count {count} is outside the film's {total} frames"
             )));
@@ -294,6 +300,14 @@ mod tests {
             (None, None, Some(0)),
             (None, None, Some(97)),
             (None, Some(0), Some(-4)),
+            (Some(i64::MIN), None, None),
+            (Some(i64::MAX), None, None),
+            (None, Some(i64::MIN), None),
+            (None, Some(i64::MAX), None),
+            (None, None, Some(i64::MIN)),
+            (None, None, Some(i64::MAX)),
+            (None, Some(1), Some(i64::MAX)),
+            (None, Some(i64::MIN), Some(i64::MAX)),
         ];
         for (shot, start, frames) in cases {
             assert!(

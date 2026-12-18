@@ -122,6 +122,65 @@ pub fn probe(mp4: &Path, entries: &str) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// SHA-256 from the system's own `shasum`, so a digest regression in the
+/// exporter cannot hide behind itself.
 pub fn sha256(path: &Path) -> String {
-    motion_guide::hash::sha256_file(path).unwrap()
+    let output = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// A `bin` folder holding a stand-in `ffmpeg` that runs `body`; returns the
+/// PATH to give the CLI so the stand-in is found first.
+pub fn path_with_ffmpeg_stub(dir: &TempDir, body: &str) -> String {
+    fs::create_dir_all(dir.path("bin")).unwrap();
+    fs::write(dir.path("bin/ffmpeg"), format!("#!/bin/sh\n{body}\n")).unwrap();
+    Command::new("chmod")
+        .arg("+x")
+        .arg(dir.path("bin/ffmpeg"))
+        .status()
+        .unwrap();
+    format!(
+        "{}:{}",
+        dir.path("bin").display(),
+        std::env::var("PATH").unwrap()
+    )
+}
+
+pub fn process_exists(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Read a pid a stand-in wrote, waiting for it to appear.
+pub fn wait_for_pid(file: &Path) -> i32 {
+    for _ in 0..200 {
+        if let Some(pid) = fs::read_to_string(file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+        {
+            return pid;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("{} never appeared", file.display());
+}
+
+/// True once `pid` has exited.
+pub fn exits_soon(pid: i32) -> bool {
+    for _ in 0..100 {
+        if !process_exists(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
 }

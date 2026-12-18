@@ -38,6 +38,27 @@ fn a_changed_or_missing_upstream_file_is_named() {
     assert_eq!(bad, ["engine/api.hpp", "films/starter/film.cpp"]);
 }
 
+/// Intent: the pin must mean what doctor says; dropping a row from the
+/// checksum list must not let a changed source pass.
+#[test]
+fn a_checksum_list_with_a_row_removed_is_rejected() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("vendor-manifest-{}", std::process::id()));
+    copy_tree(&helper::vendor_dir(), &root);
+    fs::write(root.join("engine/api.hpp"), "// edited").unwrap();
+    let sums = fs::read_to_string(root.join("SHA256SUMS.txt")).unwrap();
+    let without_row: String = sums
+        .lines()
+        .filter(|l| !l.ends_with(" engine/api.hpp"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(sums, without_row);
+    fs::write(root.join("SHA256SUMS.txt"), without_row).unwrap();
+    let bad = vendor::mismatches(&root).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(bad, ["SHA256SUMS.txt"]);
+}
+
 #[test]
 fn the_complete_mit_notice_and_pin_are_kept() {
     let ours = fs::read_to_string(helper::source_root().join("LICENSE")).unwrap();
