@@ -277,8 +277,8 @@ pub struct Camera {
     pub settings: [u32; 4],
 }
 
-pub const WIDTH: u32 = 1920;
-pub const HEIGHT: u32 = 1080;
+/// The exporter reads headerless RGB24 of exactly this size.
+pub use crate::helper::{HEIGHT, WIDTH};
 /// Sensor width the lens is measured against.
 const SENSOR_MM: f64 = 36.0;
 /// Depth at which geometry meets the camera plane.

@@ -42,14 +42,14 @@ Commands:
 Render options:
   --shot N               One shot, counting from 1
   --start F --frames N   Frames F..F+N, counting from 0 (either may be omitted)
-  --pass NAME            guide (default); clean, wire, depth and ids need --renderer cpp
+  --pass NAME            guide (default); clean, wire, depth and ids use the C++ renderer
   --out FILE.mp4         Destination; never overwritten. Default renders/starter/
 
 Options for every command:
   --renderer NAME        native (default): wgpu on Metal, written in Rust.
                          cpp: the pinned upstream C++ renderer, as a comparison
-  --helper EXE           With --renderer cpp: use this built helper instead of building the pinned one
-  --cache-dir DIR        With --renderer cpp: where the C++ helper is built (default .build)
+  --helper EXE           Use this built C++ helper instead of building the pinned one (implies cpp)
+  --cache-dir DIR        Where the C++ helper is built, default .build (implies cpp)
 ";
 
 fn number(flag: &str, value: &str) -> Result<i64> {
@@ -96,26 +96,28 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             _ => return Err(Error::new(format!("Unknown option {flag} for {name}"))),
         }
     }
+    // Options that only the C++ renderer understands keep selecting it, as
+    // they did before the native renderer existed; asking for both is an error.
+    let cpp_only = [
+        ("--helper", helper.is_some()),
+        ("--cache-dir", cache_dir.is_some()),
+        ("--pass", pass.is_some_and(|pass| pass != Pass::Guide)),
+    ];
+    let renderer = match (renderer, cpp_only.iter().find(|(_, given)| *given)) {
+        (Some(Renderer::Native), Some((flag, _))) => {
+            return Err(Error::new(format!(
+                "{flag} needs --renderer cpp; the native renderer draws the guide pass only"
+            )));
+        }
+        (Some(renderer), _) => renderer,
+        (None, Some(_)) => Renderer::Cpp,
+        (None, None) => Renderer::Native,
+    };
     let common = Common {
-        renderer: renderer.unwrap_or_default(),
+        renderer,
         helper,
         cache_dir,
     };
-    if common.renderer == Renderer::Native {
-        let needs_cpp = [
-            ("--helper", common.helper.is_some()),
-            ("--cache-dir", common.cache_dir.is_some()),
-        ];
-        if let Some((flag, _)) = needs_cpp.into_iter().find(|(_, given)| *given) {
-            return Err(Error::new(format!("{flag} needs --renderer cpp")));
-        }
-        if let Some(pass) = pass.filter(|pass| *pass != Pass::Guide) {
-            return Err(Error::new(format!(
-                "--pass {} needs --renderer cpp; the native renderer draws the guide pass only",
-                pass.name()
-            )));
-        }
-    }
     Ok(match name.as_str() {
         "doctor" => Command::Doctor { common },
         "info" => Command::Info { common },
@@ -185,33 +187,35 @@ mod tests {
             "doctor --shot 1",
             "render --renderer gpu",
             "render --renderer cpp --renderer native",
-            "render --helper h",
-            "render --cache-dir c",
-            "render --pass wire",
-            "render --pass clean",
+            "render --renderer native --helper h",
+            "render --renderer native --cache-dir c",
+            "render --renderer native --pass wire",
+            "render --renderer native --pass clean",
             "info --out x.mp4",
         ] {
             assert!(parse_line(line).is_err(), "accepted {line:?}");
         }
     }
 
-    // Intent: native is the default renderer, and the C++ one is only an
-    // explicit choice that unlocks the helper options and auxiliary passes.
+    // Intent: native is the default renderer; the C++ one is chosen by name,
+    // or implicitly by an option only it has, so existing scripts keep working.
     #[test]
-    fn native_is_the_default_and_cpp_is_explicit() {
-        let Command::Render { common, pass, .. } = parse_line("render").unwrap() else {
-            panic!("not a render command");
+    fn native_is_the_default_and_cpp_only_options_select_cpp() {
+        let renderer = |line: &str| match parse_line(line).unwrap() {
+            Command::Render { common, .. } | Command::Info { common } => common.renderer,
+            other => panic!("unexpected {other:?}"),
         };
-        assert_eq!((common.renderer, pass), (Renderer::Native, Pass::Guide));
-        let Command::Render { common, pass, .. } =
-            parse_line("render --renderer cpp --helper h --cache-dir c --pass wire").unwrap()
-        else {
-            panic!("not a render command");
-        };
-        assert_eq!(common.renderer, Renderer::Cpp);
-        assert_eq!(common.helper, Some(PathBuf::from("h")));
-        assert_eq!(pass, Pass::Wire);
-        assert!(parse_line("render --pass guide").is_ok());
+        for (line, expected) in [
+            ("render", Renderer::Native),
+            ("render --pass guide", Renderer::Native),
+            ("render --renderer cpp", Renderer::Cpp),
+            ("render --helper h", Renderer::Cpp),
+            ("render --pass wire", Renderer::Cpp),
+            ("render --pass clean", Renderer::Cpp),
+            ("info --cache-dir c", Renderer::Cpp),
+        ] {
+            assert_eq!(renderer(line), expected, "{line}");
+        }
     }
 
     #[test]

@@ -170,7 +170,7 @@ pub fn build(cache: &Path) -> Result<Helper> {
         .map_err(|e| Error::new(format!("Cannot run python3: {e}")))?;
     if !output.status.success() {
         return Err(Error::new(
-            "Building the C++ renderer failed. Run doctor for details",
+            "Building the C++ renderer failed. Run doctor --renderer cpp for details",
         ));
     }
     let built: Value = serde_json::from_slice(&output.stdout)?;

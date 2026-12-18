@@ -6,11 +6,7 @@ use crate::{
     helper::{self, FRAME_BYTES, Renderer},
     vendor,
 };
-use std::{
-    io::Read,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{path::Path, process::Command};
 
 pub struct Check {
     pub name: &'static str,
@@ -71,30 +67,19 @@ fn libx264() -> Result<String> {
 
 /// Render one frame, which needs a working Metal device, and count its bytes.
 fn metal_frame(helper: &helper::Helper) -> Result<String> {
-    let mut child = Command::new(&helper.exe)
+    // `output` reads both pipes at once, so a verbose GPU failure cannot fill
+    // one while this waits on the other.
+    let output = Command::new(&helper.exe)
         .args(&helper.prefix)
         .args(["0", "1", "0", "0"])
         .current_dir(&helper.cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut bytes = Vec::new();
-    child
-        .stdout
-        .take()
-        .expect("piped")
-        .read_to_end(&mut bytes)?;
-    let mut log = String::new();
-    child
-        .stderr
-        .take()
-        .expect("piped")
-        .read_to_string(&mut log)?;
-    let status = child.wait()?;
-    if !status.success() || bytes.len() != FRAME_BYTES {
+        .output()?;
+    let log = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() || output.stdout.len() != FRAME_BYTES {
         return Err(Error::new(format!(
-            "{status}, {} bytes. {}",
-            bytes.len(),
+            "{}, {} bytes. {}",
+            output.status,
+            output.stdout.len(),
             log.trim()
         )));
     }

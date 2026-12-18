@@ -11,13 +11,16 @@ and a WGSL shader. The pinned C++ renderer remains available with
 
 ## What you need
 
-Rust (pinned in `rust-toolchain.toml`), a Metal-capable Mac, and `ffmpeg` (with
-`libx264`) and `ffprobe` found on `PATH`. Any such build works, whether from a
-package manager or a static download; this repository does not bundle or
-install them. The native renderer needs no Python or C++ toolchain. For
-`--renderer cpp` you also need Python 3.9 or newer and Apple command line
-tools. `motion-guide doctor` checks the native path and draws one frame;
-`doctor --renderer cpp` checks the C++ path and builds its renderer.
+Rust (pinned in `rust-toolchain.toml`) with Apple's command line tools, which
+supply the SDK and linker that building any Rust program on a Mac needs; a
+Metal-capable Mac; and `ffmpeg` (with `libx264`) and `ffprobe` found on `PATH`.
+Any such FFmpeg build works, whether from a package manager or a static
+download; this repository does not bundle or install them. Once built, the
+native renderer needs no Python or C++ compiler at run time. The C++
+comparison (`--renderer cpp`, and the C++ parity tests in `cargo test`) also
+needs Python 3.9 or newer and Apple Clang from the same command line tools.
+`motion-guide doctor` checks the native path and draws one frame;
+`motion-guide doctor --renderer cpp` checks the C++ path and builds its renderer.
 
 ## Use
 
@@ -27,12 +30,15 @@ cargo run --release -- info                       # frame rate and shot table
 cargo run --release -- render                     # whole film, renders/starter/starter-guide.mp4
 cargo run --release -- render --shot 2            # shot 2 alone (shots count from 1)
 cargo run --release -- render --start 45 --frames 5   # frames 45..50 (frames count from 0)
-cargo run --release -- render --renderer cpp      # the same film from the C++ renderer
-cargo run --release -- render --renderer cpp --pass wire --out renders/starter/wire.mp4
+cargo run --release -- render --renderer cpp --out renders/starter/starter-guide-cpp.mp4   # the same film from the C++ renderer
+cargo run --release -- render --pass wire --out renders/starter/wire.mp4   # C++ only
 ```
 
-The native renderer draws the guide pass only; the clean, wire, depth and ids
-passes need `--renderer cpp`.
+The native renderer draws the guide pass only. The clean, wire, depth and ids
+passes, and the `--helper` and `--cache-dir` options, belong to the C++
+renderer and select it when no `--renderer` is given; combining them with
+`--renderer native` is an error. Exports never overwrite, so give the C++
+comparison its own `--out`, as above.
 
 Each export writes `NAME.mp4` and `NAME.json` together, publishing them with hard
 links, so the destination folder must be on a volume that supports them (APFS or
@@ -51,16 +57,29 @@ digest, the shader's digest and the wgpu version), the shot table, the half-open
 frame range with its first and last moments (shot, local frame, seconds,
 progress), encoder settings, the probe result and the MP4's SHA-256.
 
-`--renderer cpp` also accepts `--helper EXE` to use an already built helper and
-`--cache-dir DIR` to move the helper build (default `.build`).
+For the C++ renderer, `--helper EXE` uses an already built helper and
+`--cache-dir DIR` moves the helper build (default `.build`).
 
 ## Making your own video guide
 
-This port exports the Starter film only. The native Starter scene lives in
-`src/native/starter.rs`, a short Rust function you can read beside upstream's
-`films/starter/film.cpp`, but there is not yet a way to load a film of your own
-without editing and rebuilding this crate. To author a different film, work in
-a separate copy of the upstream project
+The native Starter scene is the Rust function `stage` in `src/native/starter.rs`,
+a close twin of upstream's `films/starter/film.cpp`. Edit it, rebuild and
+preview one shot at a time. For example, give the Track shot a longer lens:
+change `41.0` to `50.0` in the `else` branch of `stage`'s `scene.camera(...)`
+call, then preview only that shot under a new name:
+
+```sh
+cargo run --release -- render --shot 2 --out renders/starter/track-50mm.mp4
+```
+
+The 48 frames of shot 2 export in a few seconds, and the ball fills more of the
+frame than in `starter-guide.mp4`. Run the same command with a different
+`--out` after each tweak, since exports never overwrite. The shot lengths and
+names are `SHOTS` in the same file; a new film is not yet loadable without
+editing and rebuilding this crate.
+
+To author a film with upstream's own workflow instead, work in a separate copy
+of the upstream project
 (`vendor/cpp-motion-guide/` is the pinned source; copy it elsewhere rather than
 editing it here). Open that copy in a coding assistant such as Codex or Claude
 Code, as upstream's README describes. Give it your shot list and the prompt in
@@ -76,7 +95,9 @@ exports here are for timing and framing only.
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-`tests/export_pipeline.rs` forces failures with stand-in helpers.
+`tests/export_pipeline.rs` forces failures with stand-in helpers, and
+`tests/native_export.rs` checks the same refusals through the default native
+renderer, including a Mac with no usable Metal adapter.
 `tests/starter_journey.rs` runs both real renderers through the shared parity
 gate in `tests/common/parity.rs`: framing anchors at frames 0, 47, 48 and 95,
 more than 4 times the ball area at the cut, a mean difference under 2/255 per

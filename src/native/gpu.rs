@@ -18,6 +18,8 @@ const TRIANGLE_BYTES: u64 = std::mem::size_of::<Triangle>() as u64;
 struct Readback {
     buffer: wgpu::Buffer,
     ready: Option<mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>>,
+    /// The submission that fills this buffer, so a write waits for it alone.
+    submission: Option<wgpu::SubmissionIndex>,
 }
 
 pub struct Renderer {
@@ -108,10 +110,10 @@ fn target(
 
 impl Renderer {
     pub fn new() -> Result<Renderer> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        // Only the Metal backend is compiled in; WGPU_BACKEND may exclude it,
+        // which is how the tests make Metal unavailable.
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|e| gpu_error("no Metal adapter", e))?;
@@ -213,6 +215,7 @@ impl Renderer {
                     mapped_at_creation: false,
                 }),
                 ready: None,
+                submission: None,
             })
             .collect();
         Ok(Renderer {
@@ -331,7 +334,7 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
         );
-        self.queue.submit([encoder.finish()]);
+        readback.submission = self.queue.submit([encoder.finish()]);
         let (sender, receiver) = mpsc::channel();
         readback
             .buffer
@@ -349,16 +352,22 @@ impl Renderer {
             .ready
             .take()
             .expect("slot was submitted");
+        let submission = self.readbacks[slot].submission.take();
+        // Check this slot first: its frame may be done while newer ones still draw.
         loop {
-            self.device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|e| gpu_error("waiting for the GPU", e))?;
             match ready.try_recv() {
                 Ok(result) => {
                     result.map_err(|e| gpu_error("reading the frame", e))?;
                     break;
                 }
-                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.device
+                        .poll(wgpu::PollType::Wait {
+                            submission_index: submission.clone(),
+                            timeout: None,
+                        })
+                        .map_err(|e| gpu_error("waiting for the GPU", e))?;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return Err(Error::new("Metal unavailable: frame readback was lost"));
                 }
