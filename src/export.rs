@@ -1,9 +1,11 @@
 //! Render a frame range through the helper, encode it with FFmpeg, verify the
 //! file with ffprobe and publish the MP4 with its JSON sidecar.
 //!
-//! Output is staged in a hidden folder beside the destination and moved into
-//! place only after verification, so a failed or interrupted export leaves
-//! neither file behind and an existing file is never replaced.
+//! Output is staged in a hidden folder beside the destination and linked into
+//! place only after verification, so a failed export, or one interrupted
+//! before publication, leaves neither file behind and an existing file is
+//! never replaced. A signal that arrives during publication waits for it:
+//! both files then exist and are kept, or the first link is rolled back.
 
 use crate::{
     error::{Error, Result},

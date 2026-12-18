@@ -196,7 +196,7 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
     let path = path_with_ffmpeg_stub(
         &dir,
         &format!(
-            "while [ ! -s '{}' ]; do sleep 0.05; done\necho 'encoder exploded' >&2\nexit 1",
+            "n=0\nwhile [ ! -s '{}' ]; do\n  n=$((n+1))\n  if [ $n -gt 200 ]; then echo 'FIXTURE ERROR: renderer never wrote its PID' >&2; exit 3; fi\n  sleep 0.05\ndone\necho 'encoder exploded' >&2\nexit 1",
             pid_file.display()
         ),
     );
@@ -217,6 +217,11 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("Encoder failed"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !stderr(&output).contains("FIXTURE ERROR"),
         "{}",
         stderr(&output)
     );
