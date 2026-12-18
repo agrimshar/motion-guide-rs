@@ -1,5 +1,5 @@
 //! Native Starter rendering: scene in Rust, drawn by wgpu on Metal with WGSL.
-//! It speaks the C++ helper's protocol so the exporter treats both alike:
+//! It speaks the helper protocol the exporter launches:
 //! no arguments print the shot table; `FIRST COUNT PASS CLEAN` writes that
 //! many packed RGB24 frames to stdout. Only the guide pass exists natively.
 
@@ -73,7 +73,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let (first, count) = (number(first)?, number(count)?);
     if (number(pass)?, number(clean)?) != (0, 0) {
         return Err(Error::new(
-            "The native renderer draws the guide pass only; use --renderer cpp for other passes",
+            "Only the guide pass is drawn so far; the clean, wire, depth and ids passes are not available yet",
         ));
     }
     let total = film.total_frames();

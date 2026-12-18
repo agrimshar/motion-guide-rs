@@ -1,5 +1,5 @@
-//! Shared by the integration tests: disposable folders, stand-in helpers that
-//! speak the C++ helper's protocol, and the Starter parity gate.
+//! Shared by the integration tests: disposable folders, stand-in renderers that
+//! speak the helper protocol, and the Starter parity gate.
 #![allow(dead_code)]
 
 pub mod parity;
@@ -65,7 +65,7 @@ pub fn require_ffmpeg() {
     }
 }
 
-/// A shell script that answers the helper protocol: the Starter shot table
+/// A shell script that answers the renderer protocol: the Starter shot table
 /// with no arguments, and `render_body` when asked for frames. The body sees
 /// $1 first frame, $2 frame count, $3 pass, $4 clean flag.
 pub fn fake_helper(dir: &TempDir, render_body: &str) -> PathBuf {
@@ -86,8 +86,8 @@ pub const GREY_FRAMES: &str = "echo 'Hardware adapter: Stand-in' >&2; head -c $(
 
 pub fn render(helper: &Path, out: &Path, extra: &[&str]) -> Output {
     Command::new(CLI)
-        .args(["render", "--renderer", "cpp", "--helper"])
-        .arg(helper)
+        .arg("render")
+        .env(motion_guide::helper::RENDERER_OVERRIDE, helper)
         .args(["--out"])
         .arg(out)
         .args(extra)

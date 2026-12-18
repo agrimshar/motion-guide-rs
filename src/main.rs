@@ -1,25 +1,11 @@
 use motion_guide::{
-    cli::{self, Command, Common},
+    cli::{self, Command},
     doctor,
     error::Result,
     export::{self, Request},
-    helper::{self, Helper, Renderer},
-    native,
+    helper, native,
 };
 use std::path::PathBuf;
-
-fn helper_for(common: &Common) -> Result<Helper> {
-    match (common.renderer, &common.helper) {
-        (Renderer::Native, _) => helper::native(),
-        (Renderer::Cpp, Some(exe)) => helper::prebuilt(exe),
-        (Renderer::Cpp, None) => helper::build(
-            &common
-                .cache_dir
-                .clone()
-                .unwrap_or_else(helper::default_cache),
-        ),
-    }
-}
 
 fn run() -> Result<bool> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,9 +16,8 @@ fn run() -> Result<bool> {
     }
     match cli::parse(args)? {
         Command::Help => print!("{}", cli::USAGE),
-        Command::Doctor { common } => {
-            let cache = common.cache_dir.unwrap_or_else(helper::default_cache);
-            let checks = doctor::run(common.renderer, &cache);
+        Command::Doctor => {
+            let checks = doctor::run();
             for check in &checks {
                 match &check.outcome {
                     Ok(detail) => println!("ok    {}: {detail}", check.name),
@@ -41,8 +26,8 @@ fn run() -> Result<bool> {
             }
             return Ok(checks.iter().all(|check| check.outcome.is_ok()));
         }
-        Command::Info { common } => {
-            let film = helper::film(&helper_for(&common)?)?;
+        Command::Info => {
+            let film = helper::film(&helper::selected()?)?;
             println!("{} {} fps", helper::FILM, film.fps);
             for shot in &film.shots {
                 println!(
@@ -52,13 +37,12 @@ fn run() -> Result<bool> {
             }
         }
         Command::Render {
-            common,
             selection,
             pass,
             out,
         } => {
             export::install_signal_cleanup()?;
-            let helper = helper_for(&common)?;
+            let helper = helper::selected()?;
             let film = helper::film(&helper)?;
             let resolved = film.resolve(selection)?;
             let destination = out.unwrap_or_else(|| {

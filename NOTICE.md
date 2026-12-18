@@ -1,24 +1,27 @@
 # Notice
 
-This project builds on **cpp-motion-guide** by Chase AI, used under the MIT
-License.
+The Rust renderer in this project is a port of the code of **cpp-motion-guide**
+by Chase AI, used under the MIT License.
 
 - Source: <https://github.com/cth9191/cpp-motion-guide>
-- Pinned commit: `59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d`
+- Ported from commit: `59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d`
 - License: MIT, Copyright (c) 2026 Chase AI. The complete notice is in
-  [`LICENSE`](LICENSE) and again, unchanged, in
-  [`vendor/cpp-motion-guide/LICENSE`](vendor/cpp-motion-guide/LICENSE).
+  [`LICENSE`](LICENSE).
 
-`vendor/cpp-motion-guide/` is the upstream tree at that commit, byte for byte,
-except for one omitted file: `docs/assets/alpine.webp`, a demo picture for the
-Alpine film that this port does not use. `motion-guide doctor --renderer cpp`
-and every build of the C++ helper verify the copied files against upstream's
-own `SHA256SUMS.txt`; the native renderer does not read them.
+The renderer (`src/native/`) ports upstream's scene primitives, its Starter
+film and its Metal guide shader (`engine/preview.metal`) to Rust and WGSL, so
+it falls under that license and notice. Upstream's source is no longer
+included in this repository.
 
-The native renderer (`src/native/`) is a Rust port of upstream's scene
-primitives, its Starter film and its Metal guide shader (`engine/preview.metal`),
-and so also falls under that MIT License and notice. It draws with the `wgpu`
-crate, pinned in `Cargo.toml`.
+Two upstream documents are kept word for word in
+[`docs/upstream/`](docs/upstream/): `WHITEOUT.md` and `BENCHMARK.md`. Their
+SHA-256 values match those upstream publishes in its `SHA256SUMS.txt` at the
+commit above, and a test checks them.
 
-FFmpeg and ffprobe are used as separate programs found on `PATH`. They are not
-bundled or redistributed here.
+`tests/data/starter-guide-192x108.png` holds 96 small pictures of Starter's
+guide pass, recorded from a build of upstream's renderer at that commit. They
+are test data; the project's README says how they were recorded.
+
+The renderer draws with the `wgpu` crate, pinned in `Cargo.toml`. FFmpeg and
+ffprobe are used as separate programs found on `PATH`. They are not bundled or
+redistributed here.

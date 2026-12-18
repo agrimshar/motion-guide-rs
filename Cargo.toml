@@ -3,7 +3,7 @@ name = "motion-guide"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Export the pinned C++ motion-guide Starter film through a verified Rust pipeline"
+description = "Export the Starter film of the motion-guide through a verified Rust pipeline"
 license = "MIT"
 publish = false
 

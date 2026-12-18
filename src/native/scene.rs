@@ -1,5 +1,5 @@
 //! Scene primitives for code-first films: metres, Y up, right-handed. Maths
-//! runs in f64 and meets the GPU as f32, as in the upstream C++ engine.
+//! runs in f64 and meets the GPU as f32, as in upstream's engine.
 
 use bytemuck::{Pod, Zeroable};
 use std::f64::consts::PI;
@@ -322,7 +322,7 @@ impl Scene {
 mod tests {
     use super::*;
 
-    // Intent: native primitives must match the upstream C++ ones; counts and
+    // Intent: native primitives must match upstream's; counts and
     // sizes are worked out from their definitions, not from this code.
     #[test]
     fn a_box_is_twelve_triangles_and_a_16_segment_ball_is_224() {

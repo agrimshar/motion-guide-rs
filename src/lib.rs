@@ -7,4 +7,4 @@ pub mod helper;
 pub mod native;
 pub mod probe;
 pub mod timing;
-pub mod vendor;
+pub mod upstream;

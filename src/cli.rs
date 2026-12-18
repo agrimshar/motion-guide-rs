@@ -2,28 +2,16 @@
 
 use crate::{
     error::{Error, Result},
-    helper::{Pass, Renderer},
+    helper::Pass,
     timing::Selection,
 };
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq)]
-pub struct Common {
-    pub renderer: Renderer,
-    pub helper: Option<PathBuf>,
-    pub cache_dir: Option<PathBuf>,
-}
-
-#[derive(Debug, PartialEq)]
 pub enum Command {
-    Doctor {
-        common: Common,
-    },
-    Info {
-        common: Common,
-    },
+    Doctor,
+    Info,
     Render {
-        common: Common,
         selection: Selection,
         pass: Pass,
         out: Option<PathBuf>,
@@ -35,21 +23,15 @@ pub const USAGE: &str = "\
 Usage: motion-guide <command> [options]
 
 Commands:
-  doctor                 Check FFmpeg, ffprobe and Metal (with --renderer cpp: Python, clang too)
+  doctor                 Check FFmpeg, ffprobe and Metal
   info                   Print the Starter shot table
   render                 Export the Starter film, or part of it, as a verified MP4
 
 Render options:
   --shot N               One shot, counting from 1
   --start F --frames N   Frames F..F+N, counting from 0 (either may be omitted)
-  --pass NAME            guide (default); clean, wire, depth and ids use the C++ renderer
+  --pass NAME            guide (default); clean, wire, depth and ids are not drawn yet
   --out FILE.mp4         Destination; never overwritten. Default renders/starter/
-
-Options for every command:
-  --renderer NAME        native (default): wgpu on Metal, written in Rust.
-                         cpp: the pinned upstream C++ renderer, as a comparison
-  --helper EXE           Use this built C++ helper instead of building the pinned one (implies cpp)
-  --cache-dir DIR        Where the C++ helper is built, default .build (implies cpp)
 ";
 
 fn number(flag: &str, value: &str) -> Result<i64> {
@@ -67,6 +49,10 @@ fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<()> {
     }
 }
 
+/// The options of the removed C++ renderer. They are refused by name, rather
+/// than as unknown options, so a script that still passes one learns why.
+const REMOVED_OPTIONS: [&str; 3] = ["--renderer", "--helper", "--cache-dir"];
+
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut args = args.into_iter();
     let name = match args.next().as_deref() {
@@ -74,7 +60,6 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
         Some(name @ ("doctor" | "info" | "render")) => name.to_string(),
         Some(other) => return Err(Error::new(format!("Unknown command {other}"))),
     };
-    let (mut renderer, mut helper, mut cache_dir) = (None, None, None);
     let (mut selection, mut out) = (Selection::default(), None);
     let mut pass: Option<Pass> = None;
     while let Some(flag) = args.next() {
@@ -83,9 +68,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                 .ok_or_else(|| Error::new(format!("{flag} needs a value")))
         };
         match (name.as_str(), flag.as_str()) {
-            (_, "--renderer") => once(&mut renderer, &flag, value()?.parse()?)?,
-            (_, "--helper") => once(&mut helper, &flag, value()?.into())?,
-            (_, "--cache-dir") => once(&mut cache_dir, &flag, value()?.into())?,
+            (_, removed) if REMOVED_OPTIONS.contains(&removed) => {
+                return Err(Error::new(format!(
+                    "{removed} was removed with the C++ renderer. The Rust renderer is the only one; drop the option"
+                )));
+            }
             ("render", "--shot") => once(&mut selection.shot, &flag, number(&flag, &value()?)?)?,
             ("render", "--start") => once(&mut selection.start, &flag, number(&flag, &value()?)?)?,
             ("render", "--frames") => {
@@ -96,33 +83,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             _ => return Err(Error::new(format!("Unknown option {flag} for {name}"))),
         }
     }
-    // Options that only the C++ renderer understands keep selecting it, as
-    // they did before the native renderer existed; asking for both is an error.
-    let cpp_only = [
-        ("--helper", helper.is_some()),
-        ("--cache-dir", cache_dir.is_some()),
-        ("--pass", pass.is_some_and(|pass| pass != Pass::Guide)),
-    ];
-    let renderer = match (renderer, cpp_only.iter().find(|(_, given)| *given)) {
-        (Some(Renderer::Native), Some((flag, _))) => {
-            return Err(Error::new(format!(
-                "{flag} needs --renderer cpp; the native renderer draws the guide pass only"
-            )));
-        }
-        (Some(renderer), _) => renderer,
-        (None, Some(_)) => Renderer::Cpp,
-        (None, None) => Renderer::Native,
-    };
-    let common = Common {
-        renderer,
-        helper,
-        cache_dir,
-    };
     Ok(match name.as_str() {
-        "doctor" => Command::Doctor { common },
-        "info" => Command::Info { common },
+        "doctor" => Command::Doctor,
+        "info" => Command::Info,
         _ => Command::Render {
-            common,
             selection,
             pass: pass.unwrap_or(Pass::Guide),
             out,
@@ -145,8 +109,7 @@ mod tests {
             pass,
             out,
             ..
-        } = parse_line("render --renderer cpp --start 45 --frames 5 --pass wire --out a.mp4")
-            .unwrap()
+        } = parse_line("render --start 45 --frames 5 --pass wire --out a.mp4").unwrap()
         else {
             panic!("not a render command");
         };
@@ -182,39 +145,33 @@ mod tests {
             "render --frames 2 --frames 3",
             "render --pass wire --pass clean",
             "render --out a.mp4 --out b.mp4",
-            "info --helper a --helper b",
-            "doctor --cache-dir a --cache-dir b",
             "doctor --shot 1",
-            "render --renderer gpu",
-            "render --renderer cpp --renderer native",
-            "render --renderer native --helper h",
-            "render --renderer native --cache-dir c",
-            "render --renderer native --pass wire",
-            "render --renderer native --pass clean",
             "info --out x.mp4",
         ] {
             assert!(parse_line(line).is_err(), "accepted {line:?}");
         }
     }
 
-    // Intent: native is the default renderer; the C++ one is chosen by name,
-    // or implicitly by an option only it has, so existing scripts keep working.
+    // Intent: the C++ renderer was removed, so its options fail with an
+    // error that says so, wherever they appear and whatever else is given.
     #[test]
-    fn native_is_the_default_and_cpp_only_options_select_cpp() {
-        let renderer = |line: &str| match parse_line(line).unwrap() {
-            Command::Render { common, .. } | Command::Info { common } => common.renderer,
-            other => panic!("unexpected {other:?}"),
-        };
-        for (line, expected) in [
-            ("render", Renderer::Native),
-            ("render --pass guide", Renderer::Native),
-            ("render --renderer cpp", Renderer::Cpp),
-            ("render --helper h", Renderer::Cpp),
-            ("render --pass wire", Renderer::Cpp),
-            ("render --pass clean", Renderer::Cpp),
-            ("info --cache-dir c", Renderer::Cpp),
+    fn the_removed_cpp_options_are_refused_with_the_reason() {
+        for line in [
+            "render --renderer cpp",
+            "render --renderer native",
+            "render --helper h",
+            "render --cache-dir c",
+            "info --renderer cpp",
+            "doctor --renderer cpp",
+            "doctor --cache-dir c",
+            "render --shot 1 --helper",
+            "render --out a.mp4 --cache-dir c",
         ] {
-            assert_eq!(renderer(line), expected, "{line}");
+            let error = parse_line(line).unwrap_err().to_string();
+            assert!(
+                error.contains("removed with the C++ renderer"),
+                "{line}: {error}"
+            );
         }
     }
 

@@ -1,15 +1,13 @@
-//! The Starter parity gate, shared by every renderer that claims to draw the
-//! Starter film: the native Rust renderer and the explicit C++ one.
+//! The Starter parity gate for the Rust renderer, held against reference
+//! frames recorded once from the pinned upstream renderer (see
+//! `tests/data/README.md`).
 //! Intent: the approved port plan's checks (framing anchors at frames
 //! 0/47/48/95, a more than 4x ball-area cut at 48, a mean absolute RGB
 //! difference under 2 per downscaled frame, and one silent 1080p BT.709
 //! stream of 96 frames at 1/24 s).
 
 use super::probe;
-use std::{
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{path::Path, process::Command};
 
 pub const W: usize = 192;
 pub const H: usize = 108;
@@ -42,66 +40,42 @@ pub fn decode(mp4: &Path) -> Vec<Vec<u8>> {
     frames(output.stdout)
 }
 
-/// The reference every renderer is compared with: the frames the pinned C++
-/// Metal helper writes, piped straight into a plain FFmpeg command that does
-/// not go through this crate, then decoded like the file under test so both
-/// carry the same compression. `renderer` is the helper command with its
-/// arguments; it must draw `frames` frames.
-pub fn reference_from_renderer(
-    renderer: &mut Command,
-    fps: u32,
-    frames: usize,
-    scratch: &Path,
-) -> Vec<Vec<u8>> {
-    let mp4 = scratch.join("reference.mp4");
-    let mut helper = renderer
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let encoder = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-nostdin",
-            "-f",
-            "rawvideo",
-            "-pixel_format",
-            "rgb24",
-        ])
-        .args([
-            "-video_size",
-            "1920x1080",
-            "-framerate",
-            &fps.to_string(),
-            "-i",
-            "pipe:0",
-        ])
-        .args([
-            "-vf",
-            "scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p",
-        ])
-        .args(["-c:v", "libx264", "-preset", "fast", "-crf", "14"])
-        .args([
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
-        ])
-        .arg(&mp4)
-        .stdin(Stdio::from(helper.stdout.take().unwrap()))
-        .status()
+const REFERENCE_COLUMNS: usize = 8;
+const REFERENCE_ROWS: usize = 12;
+
+/// The 96 recorded 192 x 108 reference frames of the Starter guide pass,
+/// cut out of the tiled PNG in `tests/data`.
+pub fn reference() -> Vec<Vec<u8>> {
+    let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/starter-guide-192x108.png");
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(&png)
+        .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+        .output()
         .unwrap();
     assert!(
-        helper.wait().unwrap().success(),
-        "reference renderer failed"
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(encoder.success(), "reference encoder failed");
-    let decoded = decode(&mp4);
-    assert_eq!(decoded.len(), frames, "reference frame count");
-    decoded
+    let sheet = output.stdout;
+    let row_bytes = REFERENCE_COLUMNS * W * 3;
+    assert_eq!(
+        sheet.len(),
+        REFERENCE_ROWS * H * row_bytes,
+        "reference sheet size"
+    );
+    let mut frames = Vec::new();
+    for index in 0..REFERENCE_COLUMNS * REFERENCE_ROWS {
+        let (column, row) = (index % REFERENCE_COLUMNS, index / REFERENCE_COLUMNS);
+        let mut frame = Vec::with_capacity(FRAME);
+        for line in 0..H {
+            let start = (row * H + line) * row_bytes + column * W * 3;
+            frame.extend_from_slice(&sheet[start..start + W * 3]);
+        }
+        frames.push(frame);
+    }
+    frames
 }
 
 /// Orange ball pixels: count and centroid on the 192 x 108 grid.

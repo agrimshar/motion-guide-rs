@@ -1,34 +1,12 @@
 //! The native renderer's failure behavior through the public CLI.
 //! Intent: the approved plan's negative cases (invalid range, failed encoder
 //! or renderer, existing output, unavailable Metal) hold for the default
-//! renderer, leaving no files and never falling back to the C++ renderer.
+//! renderer, leaving no files.
 
 mod common;
 
 use common::*;
 use std::{fs, process::Command};
-
-/// A PATH that finds a `python3` which only records that it ran, ahead of the
-/// real tools; the C++ renderer's build bridge is the one caller of python3.
-fn path_with_python_stub(dir: &TempDir, marker: &std::path::Path) -> String {
-    fs::create_dir_all(dir.path("stub")).unwrap();
-    let script = dir.path("stub/python3");
-    fs::write(
-        &script,
-        format!("#!/bin/sh\necho ran > '{}'\nexit 1\n", marker.display()),
-    )
-    .unwrap();
-    Command::new("chmod")
-        .arg("+x")
-        .arg(&script)
-        .status()
-        .unwrap();
-    format!(
-        "{}:{}",
-        dir.path("stub").display(),
-        std::env::var("PATH").unwrap()
-    )
-}
 
 fn native_render(dir: &TempDir, args: &[&str]) -> std::process::Output {
     Command::new(CLI)
@@ -134,16 +112,13 @@ fn a_failing_encoder_leaves_no_files_after_a_native_render() {
 // WGPU_BACKEND naming a backend that is not compiled in is how a Mac without
 // a usable Metal adapter looks to the renderer.
 #[test]
-fn unavailable_metal_is_diagnosed_without_files_or_a_cpp_fallback() {
+fn unavailable_metal_is_diagnosed_without_files() {
     require_ffmpeg();
     let dir = TempDir::new("native-no-metal");
-    let marker = dir.path("python3-was-run");
-    let path = path_with_python_stub(&dir, &marker);
     let output = Command::new(CLI)
         .args(["render", "--frames", "2", "--out"])
         .arg(dir.path("out/clip.mp4"))
         .env("WGPU_BACKEND", "vulkan")
-        .env("PATH", &path)
         .current_dir(&dir.0)
         .output()
         .unwrap();
@@ -155,22 +130,16 @@ fn unavailable_metal_is_diagnosed_without_files_or_a_cpp_fallback() {
         "{text}"
     );
     assert_eq!(dir.list("out"), Vec::<String>::new());
-    // The C++ renderer is built and launched through python3; a stand-in that
-    // records its own use shows whether a fallback was attempted, whatever
-    // files it would have left and whether a cached build exists.
-    assert!(!marker.exists(), "fell back to the C++ renderer");
 
     let doctor = Command::new(CLI)
         .arg("doctor")
         .env("WGPU_BACKEND", "vulkan")
-        .env("PATH", &path)
         .output()
         .unwrap();
     let report = String::from_utf8_lossy(&doctor.stdout).into_owned();
     assert!(!doctor.status.success(), "{report}");
     assert!(
-        report.contains("FAIL  Metal (native): ") && report.contains("no Metal adapter"),
+        report.contains("FAIL  Metal: ") && report.contains("no Metal adapter"),
         "{report}"
     );
-    assert!(!marker.exists(), "doctor tried the C++ renderer");
 }

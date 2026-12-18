@@ -13,7 +13,7 @@ use crate::{
     helper::{HEIGHT, Helper, Pass, WIDTH},
     probe::{self, Expected},
     timing::{Beat, Film, Resolved, Shot},
-    vendor,
+    upstream,
 };
 use serde::Serialize;
 use std::{
@@ -477,9 +477,9 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     let sidecar = Sidecar {
         schema: SCHEMA,
         upstream: Upstream {
-            repository: vendor::UPSTREAM_REPOSITORY,
-            commit: vendor::UPSTREAM_COMMIT,
-            license: vendor::UPSTREAM_LICENSE,
+            repository: upstream::REPOSITORY,
+            commit: upstream::COMMIT,
+            license: upstream::LICENSE,
         },
         renderer: helper.provenance.clone(),
         adapter: renderer_log

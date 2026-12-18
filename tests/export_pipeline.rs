@@ -1,4 +1,4 @@
-//! Export behavior against stand-in helpers that speak the C++ helper's
+//! Export behavior against stand-in renderers that speak the helper
 //! protocol, so failures can be forced without a GPU.
 //! Intent: the approved Stage 1 plan: verified MP4 and JSON sidecar, no
 //! overwrite, and no partial output after an invalid, failed or interrupted
@@ -203,8 +203,8 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
 
     let started = std::time::Instant::now();
     let output = Command::new(CLI)
-        .args(["render", "--renderer", "cpp", "--helper"])
-        .arg(&helper)
+        .arg("render")
+        .env(motion_guide::helper::RENDERER_OVERRIDE, &helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
         .env("PATH", path)
@@ -251,8 +251,8 @@ fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
         &format!("echo $$ > '{}'; exec sleep 60", encoder_pid.display()),
     );
     let mut cli = Command::new(CLI)
-        .args(["render", "--renderer", "cpp", "--helper"])
-        .arg(&helper)
+        .arg("render")
+        .env(motion_guide::helper::RENDERER_OVERRIDE, &helper)
         .args(["--frames", "2", "--out"])
         .arg(dir.path("out/x.mp4"))
         .env("PATH", path)

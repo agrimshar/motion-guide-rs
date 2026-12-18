@@ -1,6 +1,6 @@
 //! Whole-frame timing and selection. The native renderer samples its scene
-//! with this `Beat`, which mirrors the C++ helper's, so both renderers draw the
-//! same moment of a frame; Rust owns which frames are requested and how they
+//! with this `Beat`, which mirrors upstream's, so each frame is the same moment
+//! as in the upstream film; Rust owns which frames are requested and how they
 //! are described.
 
 use crate::error::{Error, Result};
