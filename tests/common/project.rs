@@ -94,6 +94,10 @@ pub fn build(project: &Path) -> PathBuf {
     let target = prepare_target(project);
     cargo_build(project, &target);
     let binary = project.join("motion-guide-under-test");
+    // A rebuilt copy needs a new file: macOS keeps the code signature it
+    // checked for the old contents of a reused path and kills the new binary
+    // with "Code Signature Invalid".
+    let _ = fs::remove_file(&binary);
     fs::copy(target.join("release/motion-guide"), &binary).unwrap();
     binary
 }
