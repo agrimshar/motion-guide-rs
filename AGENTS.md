@@ -1,0 +1,66 @@
+# AGENTS.md
+
+Instructions for coding agents working in or with this repository. People should start with [README.md](README.md).
+
+`motion-guide` is a Rust port of [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guide) at commit `59217c6`. It draws films made of simple shapes with wgpu on Metal and exports verified silent 1080p MP4s. It runs on **Apple Silicon Macs only**. If you are not on one, stop and tell the user. No C++, Python or API key is needed or allowed in this codebase.
+
+## Run it
+
+Always run commands from the repository root as `cargo run --release -- COMMAND`; that rebuilds when a film changed. Add `--json` and read stdout as one JSON object. The full reference, with every option and JSON field, is [docs/CLI.md](docs/CLI.md).
+
+```sh
+cargo run --release -- doctor --json
+cargo run --release -- list --json
+cargo run --release -- new my-film --json
+cargo run --release -- info my-film --json
+cargo run --release -- render my-film --shot 1 --json
+cargo run --release -- stills renders/my-film/my-film-guide-shot01.mp4 --json
+cargo run --release -- render my-film --json
+```
+
+## Handle failures
+
+Every failure exits non-zero, prints a stable code and a next step, and with `--json` prints one JSON object on **stderr** with `code`, `class`, `exit`, `message` and `hint`. Do what the hint says, then retry the same command. Do not change the code to get around a failure.
+
+| Exit | Class | What you do |
+| --- | --- | --- |
+| 2 | usage | Fix the command line; the hint names the right command or option |
+| 3 | setup | A tool, GPU or folder is missing. Ask the user before installing anything; the hint names the install step |
+| 4 | scene | A film cannot be drawn. The error has `frame` and `shot`; fix the camera in that film at that frame |
+| 5 | render | Rendering, encoding or verification failed. Nothing was kept. Run `doctor`, then retry |
+| 6 | refused | The request was declined to protect a file, or asks for a pass not drawn yet. Pick another name or drop the option |
+
+`motion-guide help errors` prints the whole table.
+
+## Rules that save retries
+
+- Shots count from 1. Frames count from 0. Use `--shot N` or a `--start`/`--frames` range, not both.
+- Default output names take the next free `-takeN`, so repeating a render never fails and never overwrites. Give `--out` only when you need a fixed name; an existing `--out` is refused.
+- Edit only `films/NAME.rs`. Never edit `src/native/starter.rs`: it is pinned to upstream by the parity gate. `new` copies it for you.
+- The clean, wire, depth and ids passes are not drawn yet. Use the default guide pass.
+- Check a render by running `stills FILE.mp4` and looking at the PNGs it writes. Only a verified MP4 is accepted.
+- Stop before any cloud or paid video-generation step and ask the user.
+
+## Change this repository
+
+Read [docs/UPSTREAM.md](docs/UPSTREAM.md) first: it says which files are upstream's and must stay word for word. `docs/upstream/WHITEOUT.md` and `docs/upstream/BENCHMARK.md` are checked against upstream's checksums.
+
+The gate, which must pass before a change is done:
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+It needs FFmpeg 6 or later on `PATH` (run `doctor`) and a Metal Mac, and fails rather than skips without them. The groups in `tests/`:
+
+| Test file | Covers |
+| --- | --- |
+| `starter_journey.rs`, `parity_gate.rs` | Starter against references recorded from upstream's renderer |
+| `toolkit_journey.rs` | The scene toolkit against upstream references |
+| `export_pipeline.rs`, `native_export.rs` | Forced failures, cleanup and refusals |
+| `docs.rs` | Documented commands parse, help equals docs/CLI.md, error codes match, links resolve, upstream coverage |
+| `journeys.rs` | A person's and an agent's journey from `doctor` to a verified export, in a temporary copy |
+| `forced_failures.rs` | Five forced failures whose hints then succeed |
+| `upstream_docs.rs` | The kept upstream guides match upstream's checksums |
+
+When you change a command's help text, an option, an error code or a JSON object, update [docs/CLI.md](docs/CLI.md) in the same change; `tests/docs.rs` fails until they agree.

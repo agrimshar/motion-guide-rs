@@ -1,100 +1,83 @@
 # motion-guide
 
-A Rust command-line exporter for the **Starter** film of
-[cpp-motion-guide](https://github.com/cth9191/cpp-motion-guide) (see
-[`NOTICE.md`](NOTICE.md)). Rust owns timing, range selection, encoding,
-verification and metadata, and it draws the frames too: the renderer is
-written in Rust and runs on the GPU through wgpu, Metal and a WGSL shader.
-It is a port of upstream's code; no C++ is included, and the former
-`--renderer`, `--helper` and `--cache-dir` options were removed with it.
-Mac (Apple Silicon) only, local only.
+Test camera moves and cuts before you spend AI video credits. `motion-guide`
+draws a scene made of simple shapes and exports a **silent 1080p MP4** you can
+hand to a video model as a timing and framing guide. It is a Rust port of
+[cpp-motion-guide](https://github.com/cth9191/cpp-motion-guide) by Chase AI
+(see [`NOTICE.md`](NOTICE.md)). It runs locally on an **Apple Silicon Mac**:
+no API key, no account and no credits.
 
-## What you need
+Every export is checked after it is written: the MP4 must have the exact
+frame count, duration, size and BT.709 colour tags, or nothing is kept.
 
-Rust (pinned in `rust-toolchain.toml`) with Apple's command line tools, which
-supply the SDK and linker that building any Rust program on a Mac needs; a
-Metal-capable Mac; and `ffmpeg` (with `libx264`) and `ffprobe` found on `PATH`.
-Any such FFmpeg build works, whether from a package manager or a static
-download; this repository does not bundle or install them. Nothing needs
-Python or a C++ compiler at run time, and the tests need neither.
-`motion-guide doctor` checks FFmpeg, ffprobe and Metal and draws one frame.
+## Quick start
 
-## Use
+You need a Mac with Apple silicon, [Rust](https://rustup.rs) and FFmpeg
+(`brew install ffmpeg`). [docs/SETUP.md](docs/SETUP.md) has the details.
+
+Open Terminal in this folder (type `cd `, drag the folder in, press Return) and run:
 
 ```sh
 cargo run --release -- doctor
-cargo run --release -- info                       # frame rate and shot table
-cargo run --release -- render                     # whole film, renders/starter/starter-guide.mp4
-cargo run --release -- render --shot 2            # shot 2 alone (shots count from 1)
-cargo run --release -- render --start 45 --frames 5   # frames 45..50 (frames count from 0)
+cargo run --release -- render
+open renders/starter/starter-guide.mp4
 ```
 
-The renderer draws the guide pass only. The clean, wire, depth and ids passes
-are not drawn yet, and asking for one is an error. `--renderer`, `--helper`
-and `--cache-dir`, and `doctor --renderer cpp`, belonged to the removed C++
-renderer; they now fail with an error that says so. Exports never overwrite,
-so give each variant its own `--out`.
+`doctor` checks FFmpeg, ffprobe and your GPU and tells you the fix for
+anything missing. `render` exports the four-second Starter film: a ball
+crosses a row of posts, with a wide shot that cuts to a close tracking shot at
+two seconds.
 
-Each export writes `NAME.mp4` and `NAME.json` together, publishing them with hard
-links, so the destination folder must be on a volume that supports them (APFS or
-HFS+, not exFAT or FAT). Nothing is overwritten:
-an existing MP4 or JSON stops the export. Output is staged and checked first,
-so an invalid range, a failed renderer or encoder, or Ctrl-C before publication
-leaves no files. Publication itself is the last step: a Ctrl-C that arrives
-during it waits until both files exist (and then exits, keeping the finished
-pair) or the first link is rolled back.
-
-The MP4 is H.264 `yuv420p`, BT.709, 1920 × 1080, silent, with the exact frame
-count and duration for the range. After encoding, `ffprobe` decodes the file and
-the export fails if any of that is off. The JSON (`motion-guide.export.v1`)
-records the upstream pin, renderer provenance (its own digest, the shader's
-digest and the wgpu version), the shot table, the half-open
-frame range with its first and last moments (shot, local frame, seconds,
-progress), encoder settings, the probe result and the MP4's SHA-256.
-
-## Making your own video guide
-
-The native Starter scene is the Rust function `stage` in `src/native/starter.rs`,
-a close twin of upstream's `films/starter/film.cpp`. Edit it, rebuild and
-preview one shot at a time. For example, give the Track shot a longer lens:
-change `41.0` to `50.0` in the `else` branch of `stage`'s `scene.camera(...)`
-call, then preview only that shot under a new name:
+## Make your own film
 
 ```sh
-cargo run --release -- render --shot 2 --out renders/starter/track-50mm.mp4
+cargo run --release -- new my-film
+cargo run --release -- info my-film
+cargo run --release -- render my-film --shot 1
+cargo run --release -- stills renders/my-film/my-film-guide-shot01.mp4
 ```
 
-The 48 frames of shot 2 export in a few seconds, and the ball fills more of the
-frame than in `starter-guide.mp4`. Run the same command with a different
-`--out` after each tweak, since exports never overwrite. The shot lengths and
-names are `SHOTS` in the same file; a new film is not yet loadable without
-editing and rebuilding this crate.
+`new` copies Starter to `films/my-film.rs`. Edit that file's `stage` function,
+then render one shot at a time. [docs/DIRECTING.md](docs/DIRECTING.md) walks
+through changing a lens; [docs/WORKFLOW.md](docs/WORKFLOW.md) takes a film from
+an idea to a finished video.
 
-Upstream's own guides, which describe its C++ workflow, are on its site at
-the pinned commit. Two are kept here word for word in
-[`docs/upstream/`](docs/upstream/): `WHITEOUT.md` and `BENCHMARK.md`
-(upstream's Windows C++ measurement). You record your own footage and sound;
-the silent guide exports here are for timing and framing only.
+## Use it with a coding assistant
 
-## Tests
+Open this folder in Claude Code, Codex or a similar assistant and paste
+[`PROMPT.txt`](PROMPT.txt) with your idea. The assistant reads
+[`AGENTS.md`](AGENTS.md), which says how to run each command, read its
+`--json` output and recover from each error. Every error prints a stable code
+and a next step, and exits by class, so an assistant can fix a failure without
+guessing.
+
+## Guides
+
+| Guide | What it covers |
+| --- | --- |
+| [Setup and troubleshooting](docs/SETUP.md) | Install the tools, check the GPU, fix each setup error |
+| [Direct a film](docs/DIRECTING.md) | Make a film, change a lens, preview one shot, read the scene code |
+| [Five-step workflow](docs/WORKFLOW.md) | From a shot list to references, a video prompt and the final cut |
+| [Command reference](docs/CLI.md) | Every command, option, JSON object, error code and exit status |
+| [What came from upstream](docs/UPSTREAM.md) | Every upstream file, its status here, and a link to the original |
+| [WHITEOUT prompt library](docs/upstream/WHITEOUT.md) | Upstream's prompts for its sample film, unchanged |
+| [C++ vs. Three.js vs. Blender](docs/upstream/BENCHMARK.md) | Upstream's Windows C++ measurement, unchanged |
+
+## What is not here yet
+
+The clean, wire, depth and ids passes and upstream's Alpine film are not drawn
+yet; asking for a pass says so and exits 6. Windows and Intel Macs are not
+supported.
+
+## Checks
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-`tests/export_pipeline.rs` forces failures with stand-in renderers, and
-`tests/native_export.rs` checks the same refusals through the real renderer,
-including Metal excluded through `WGPU_BACKEND` on a working Mac (not a Mac
-that truly lacks a usable adapter).
-`tests/starter_journey.rs` runs the real renderer through the parity gate in
-`tests/common/parity.rs`: framing anchors at frames 0, 47, 48 and 95, more
-than 4 times the ball area at the cut, a mean difference under 2/255 per
-downscaled frame against the 192 x 108 reference frames in `tests/data/`
-(recorded once from upstream's renderer; `tests/data/README.md` says how), and
-one silent 1080p BT.709 stream. `tests/upstream_docs.rs` checks the two kept
-upstream documents against upstream's published SHA-256 values.
-`tests/toolkit_journey.rs` compares native primitives and switches with a
-separate upstream-recorded toolkit reference.
 The tests need FFmpeg and a Metal Mac and fail, not skip, without them.
+[`AGENTS.md`](AGENTS.md) says what each test group covers.
 
-Not here yet: Alpine, the clean, wire, depth and ids passes, Windows or Intel.
+Adapted from [upstream's README](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/README.md) (MIT, Chase AI).
+
+[MIT license](LICENSE) · [Notice](NOTICE.md)

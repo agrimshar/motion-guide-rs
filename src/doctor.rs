@@ -90,7 +90,8 @@ fn encode_into(out: &std::path::Path) -> Result<String> {
             fps: 24,
             frames: ROUNDTRIP_FRAMES,
         },
-    )?;
+    )
+    .map_err(|e| e.context("A test encode of two grey frames"))?;
     Ok(format!(
         "a {ROUNDTRIP_FRAMES}-frame test clip encoded and verified as BT.709"
     ))

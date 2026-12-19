@@ -1,11 +1,11 @@
 //! Intent: the plan keeps upstream's WHITEOUT.md and BENCHMARK.md word for
 //! word in docs/upstream/ and the complete MIT license in LICENSE, each checked
 //! against the SHA-256 values upstream publishes (kept in
-//! tests/data/upstream-docs.sha256), and keeps the upstream pin in the notice.
+//! tests/data/upstream-sha256sums.txt), and keeps the upstream pin in the notice.
 
 mod common;
 
-use common::{CLI, sha256};
+use common::{CLI, sha256, slug};
 use motion_guide::upstream;
 use std::{fs, path::Path, process::Command};
 
@@ -14,7 +14,7 @@ fn root(path: &str) -> std::path::PathBuf {
 }
 
 fn published() -> Vec<(String, String)> {
-    let sums = fs::read_to_string(root("tests/data/upstream-docs.sha256")).unwrap();
+    let sums = fs::read_to_string(root("tests/data/upstream-sha256sums.txt")).unwrap();
     sums.lines()
         .map(|line| {
             let (digest, name) = line.split_once("  ").unwrap();
@@ -25,28 +25,22 @@ fn published() -> Vec<(String, String)> {
 
 #[test]
 fn the_kept_upstream_files_match_upstreams_published_digests() {
-    let sums = published();
-    let names: Vec<_> = sums.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(names, ["BENCHMARK.md", "WHITEOUT.md", "LICENSE"]);
-    for (digest, name) in sums {
+    let kept: Vec<_> = published()
+        .into_iter()
+        .filter(|(_, name)| ["BENCHMARK.md", "WHITEOUT.md", "LICENSE"].contains(&name.as_str()))
+        .collect();
+    assert_eq!(
+        kept.len(),
+        3,
+        "upstream's list must name all three kept files"
+    );
+    for (digest, name) in kept {
         let file = match name.as_str() {
             "LICENSE" => root("LICENSE"),
             _ => root("docs/upstream").join(&name),
         };
         assert_eq!(sha256(&file), digest, "{name} differs from upstream");
     }
-}
-
-/// GitHub's anchor for a heading: lowercase, spaces to hyphens, punctuation dropped.
-fn slug(heading: &str) -> String {
-    heading
-        .trim_start_matches('#')
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
-        .map(|c| if c == ' ' { '-' } else { c })
-        .collect()
 }
 
 // Intent: moving the guides must not break their relative links, so each one

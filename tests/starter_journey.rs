@@ -102,7 +102,12 @@ fn doctor_needs_only_the_encoder_tools_a_test_encode_and_metal() {
         .collect();
     assert_eq!(
         names,
-        ["ok    ffmpeg", "ok    ffprobe", "ok    encode", "ok    Metal"]
+        [
+            "ok    ffmpeg",
+            "ok    ffprobe",
+            "ok    encode",
+            "ok    Metal"
+        ]
     );
 }
 

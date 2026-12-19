@@ -18,9 +18,26 @@ Two upstream documents are kept word for word in
 SHA-256 values match those upstream publishes in its `SHA256SUMS.txt` at the
 commit above, and a test checks them.
 
+## Adapted guides
+
+These guides are adapted from upstream's, by Chase AI under the MIT License,
+for the Rust port. Each names its original at the top or, for `PROMPT.txt`, in
+its second line.
+
+| Here | Adapted from |
+| --- | --- |
+| [`README.md`](README.md) | upstream `README.md` |
+| [`docs/SETUP.md`](docs/SETUP.md) | upstream `docs/SETUP.md` |
+| [`docs/DIRECTING.md`](docs/DIRECTING.md) | upstream `docs/DIRECTING.md` |
+| [`docs/WORKFLOW.md`](docs/WORKFLOW.md) | upstream `WORKFLOW.md` |
+| [`PROMPT.txt`](PROMPT.txt) | upstream `PROMPT.txt` |
+
+[`docs/UPSTREAM.md`](docs/UPSTREAM.md) lists every upstream file, what became
+of it, and a link to the original at the commit above.
+
 `tests/data/starter-guide-192x108.png` holds 96 small pictures of Starter's
 guide pass, recorded from a build of upstream's renderer at that commit. They
-are test data; the project's README says how they were recorded. The toolkit
+are test data; `tests/data/README.md` says how they were recorded. The toolkit
 reference picture in the same folder was likewise recorded from upstream.
 
 The renderer draws with the `wgpu` crate, pinned in `Cargo.toml`. FFmpeg and

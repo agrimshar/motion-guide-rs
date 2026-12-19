@@ -355,3 +355,66 @@ pub fn run(args: Vec<String>) -> i32 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("mg-app-{label}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // Intent: `new NAME` copies the Starter template to films/NAME.rs and
+    // never overwrites a film.
+    #[test]
+    fn new_copies_the_template_once_and_refuses_a_second_time() {
+        let root = scratch("new");
+        let path = new_film(&root, "my-film").unwrap();
+        assert_eq!(path, root.join("films/my-film.rs"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("//! The film `my-film`, copied from Starter."));
+        assert!(text.contains("pub fn stage("));
+
+        fs::write(&path, "my edits").unwrap();
+        let error = new_film(&root, "my-film").unwrap_err();
+        assert_eq!(error.code(), Code::FilmExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "my edits");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn new_refuses_starter_and_bad_names_without_writing() {
+        let root = scratch("new-bad");
+        for (name, code) in [
+            ("starter", Code::FilmExists),
+            ("My-Film", Code::BadName),
+            ("a_b", Code::BadName),
+            ("../escape", Code::BadName),
+            ("", Code::BadName),
+        ] {
+            assert_eq!(new_film(&root, name).unwrap_err().code(), code, "{name:?}");
+        }
+        assert!(!root.join("films").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Intent: a film's JSON `info` reports where each cut falls, as the
+    // approved plan asks.
+    #[test]
+    fn info_reports_totals_and_cut_frames() {
+        let (value, text) = info(&films::starter()).unwrap();
+        assert_eq!(value["frames"], 96);
+        assert_eq!(value["seconds"], 4.0);
+        assert_eq!(value["cuts"], json!([48]));
+        assert_eq!(value["shots"][0]["last"], 47);
+        assert!(text.ends_with("cuts at frames 48\n"), "{text}");
+    }
+}

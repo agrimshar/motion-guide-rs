@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod parity;
+pub mod project;
 
 use std::{
     fs,
@@ -10,6 +11,18 @@ use std::{
     process::{Command, Output},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// GitHub's anchor for a heading: lowercase, spaces to hyphens, punctuation dropped.
+pub fn slug(heading: &str) -> String {
+    heading
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
 
 pub const CLI: &str = env!("CARGO_BIN_EXE_motion-guide");
 /// Runs `render` against a stand-in renderer: `STAND_IN RENDERER render ...`.

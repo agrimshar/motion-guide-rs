@@ -35,3 +35,30 @@ pub fn film_files(root: &Path) -> Vec<String> {
     names.sort();
     names
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Intent: `new` and `list` find the checkout from any folder inside it,
+    // and say so plainly from anywhere else.
+    #[test]
+    fn the_checkout_is_found_from_a_subfolder_and_not_from_elsewhere() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(root_from(&here.join("src/native")).unwrap(), here);
+        let error = root_from(Path::new("/")).unwrap_err();
+        assert_eq!(error.code(), Code::ProjectNotFound);
+    }
+
+    #[test]
+    fn film_files_lists_only_rust_files_in_name_order() {
+        let root = std::env::temp_dir().join(format!("mg-films-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("films")).unwrap();
+        for name in ["b.rs", "a.rs", "README.md", "notes.txt"] {
+            std::fs::write(root.join("films").join(name), "").unwrap();
+        }
+        assert_eq!(film_files(&root), ["a", "b"]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(film_files(&root), Vec::<String>::new());
+    }
+}

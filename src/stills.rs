@@ -242,6 +242,9 @@ pub fn write(mp4: &Path, folder: Option<PathBuf>) -> Result<Written> {
 
 /// Decode exactly the frames `wanted` (zero-based positions in the MP4) into
 /// numbered PNGs in `into`, in order.
+///
+/// The conversion names BT.709 because FFmpeg's default for yuv to RGB is
+/// BT.601, which shifts every colour of an export that is tagged BT.709.
 fn extract(mp4: &Path, into: &Path, wanted: &[u32]) -> Result<()> {
     let select = wanted
         .iter()
@@ -252,7 +255,9 @@ fn extract(mp4: &Path, into: &Path, wanted: &[u32]) -> Result<()> {
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(mp4)
         .arg("-vf")
-        .arg(format!("select={select}"))
+        .arg(format!(
+            "select={select},scale=in_color_matrix=bt709:out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=rgb24"
+        ))
         .args(["-fps_mode", "passthrough"])
         .arg(into.join("%04d.png"))
         .output()

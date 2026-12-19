@@ -59,9 +59,9 @@ The resulting PNG SHA-256 is
 `96f14eb5504cbdb296adced9bb7b0b3b652c59b2715ae91383bc08b427536761`.
 The scratch upstream source and renderer are not part of this repository.
 
-## `upstream-docs.sha256`
+## `upstream-sha256sums.txt`
 
-The SHA-256 values upstream publishes in its `SHA256SUMS.txt` at the same
-commit for `WHITEOUT.md`, `BENCHMARK.md` and `LICENSE`. `docs/upstream/` must
-hold the first two word for word, and the root `LICENSE` is upstream's complete
-MIT license.
+Upstream's own `SHA256SUMS.txt` at the same commit, byte for byte: the
+SHA-256 of each of its files. `docs/upstream/` must hold `WHITEOUT.md` and
+`BENCHMARK.md` word for word, and the root `LICENSE` is upstream's complete MIT
+license; `docs/UPSTREAM.md` must have a row for every file listed.

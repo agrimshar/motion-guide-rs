@@ -211,7 +211,7 @@ pub const CATALOG: [Entry; 28] = [
         "setup.ffmpeg-colour-untagged",
         Class::Setup,
         "A test encode did not come back tagged BT.709, so exports would fail verification.",
-        "Use another FFmpeg build; docs/SETUP.md names the one known case.",
+        "Switch to another FFmpeg build (docs/SETUP.md names a known case), then run `motion-guide doctor`.",
     ),
     entry(
         Code::MetalUnavailable,
@@ -485,6 +485,28 @@ mod tests {
                 entry.name
             );
             assert_eq!(entry.code.entry().name, entry.name);
+        }
+    }
+
+    // Intent: the renderer process reports its error as JSON and the exporter
+    // reads it back with the same code, hint and place.
+    #[test]
+    fn an_error_survives_the_trip_through_json() {
+        let sent = Error::coded(Code::InvalidCamera, "bad lens")
+            .at(SceneSpot { frame: 52, shot: 2 })
+            .hint("Raise the lens");
+        let read = Error::from_json(&sent.to_json().to_string()).unwrap();
+        assert_eq!(read.code(), Code::InvalidCamera);
+        assert_eq!(read.spot(), Some(SceneSpot { frame: 52, shot: 2 }));
+        assert_eq!(read.next_step(), "Raise the lens");
+        assert_eq!(read.to_string(), "bad lens");
+        for other in [
+            "",
+            "Hardware adapter: Metal",
+            r#"{"schema":"x"}"#,
+            r#"{"schema":"motion-guide.error.v1","code":"nope","message":"m"}"#,
+        ] {
+            assert!(Error::from_json(other).is_none(), "{other}");
         }
     }
 

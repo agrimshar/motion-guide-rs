@@ -219,6 +219,31 @@ mod tests {
         }
     }
 
+    // Intent: missing colour tags alone name the FFmpeg build, as the 9.1
+    // static build that omits primaries and transfer needs; any other
+    // mismatch stays a plain verification failure.
+    #[test]
+    fn untagged_colour_is_its_own_error_unless_something_else_is_wrong_too() {
+        let untagged = |json: &str| {
+            json.replace(
+                ",\"color_transfer\":\"bt709\",\"color_primaries\":\"bt709\"",
+                "",
+            )
+        };
+        let error = verify(&parse(&untagged(STARTER_VIDEO)).unwrap(), EXPECTED).unwrap_err();
+        assert_eq!(error.code(), Code::FfmpegColourUntagged);
+        assert!(
+            error
+                .to_string()
+                .contains("color primaries missing, color transfer missing"),
+            "{error}"
+        );
+
+        let also_wrong = untagged(STARTER_VIDEO).replace("1080", "720");
+        let error = verify(&parse(&also_wrong).unwrap(), EXPECTED).unwrap_err();
+        assert_eq!(error.code(), Code::VerifyFailed);
+    }
+
     #[test]
     fn rejects_an_audio_track_and_an_empty_file() {
         let audio = r#"{"streams":[{"codec_type":"video"},{"codec_type":"audio"}]}"#;
