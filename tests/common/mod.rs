@@ -97,7 +97,7 @@ pub fn fake_helper(dir: &TempDir, render_body: &str) -> PathBuf {
 }
 
 /// Mid-grey 1920 x 1080 frames: $2 of them on stdout.
-pub const GREY_FRAMES: &str = "echo 'Hardware adapter: Stand-in' >&2; head -c $(( $2 * 6220800 )) /dev/zero | tr '\\000' '\\200'";
+pub const GREY_FRAMES: &str = "echo 'Hardware adapter: Stand-in' >&2; head -c $(( $2 * 6220800 )) /dev/zero | LC_ALL=C tr '\\000' '\\200'";
 
 pub fn render(helper: &Path, out: &Path, extra: &[&str]) -> Output {
     Command::new(STAND_IN)
