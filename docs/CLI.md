@@ -39,8 +39,11 @@ Usage: motion-guide doctor [--json]
 
 Check everything an export needs: FFmpeg with libx264, ffprobe, a test encode
 that must come back tagged BT.709, and a Metal device that draws one frame.
-Exit status 3 when a check fails; each failure names the fix. When ffmpeg or
-ffprobe fails, the test encode is skipped, not failed.
+The report of every check is printed on stdout, even when one fails. The exit
+status is that of the first failing check: 3 for a missing tool, an FFmpeg
+that does not tag BT.709 or no Metal device, 5 if the test encode itself
+fails. Each failure names the fix. When ffmpeg or ffprobe fails, the test
+encode is skipped, not failed.
 ```
 
 ### list
@@ -122,7 +125,7 @@ With `--json`, a command prints exactly one JSON object on stdout when it succee
 
 | Command | `schema` | Fields |
 | --- | --- | --- |
-| `doctor` | `motion-guide.doctor.v1` | `ok`; `checks`: a list of `{name, ok, detail}`, `{name, ok, error}` where `error` is the error object below, or `{name, ok: false, skipped: true, detail}` for the test encode when ffmpeg or ffprobe failed. Exit status 3 when `ok` is false |
+| `doctor` | `motion-guide.doctor.v1` | `ok`; `checks`: a list of `{name, ok, detail}`, `{name, ok, error}` where `error` is the error object below, or `{name, ok: false, skipped: true, detail}` for the test encode when ffmpeg or ffprobe failed. Printed on stdout even when `ok` is false; the exit status is the first failing check's class (usually 3) |
 | `list` | `motion-guide.list.v1` | `films`: `{name, source, built, fps, frames, seconds, shots}`; a film not built yet has only `name`, `source` and `built: false` |
 | `info` | `motion-guide.info.v1` | `film`, `fps`, `frames`, `seconds`, `cuts` (the first frame after each cut), `shots`: `{shot, name, first, last, frames, seconds}` |
 | `new` | `motion-guide.new.v1` | `name`, `file`, `template`, `next` (commands to run next) |
@@ -137,7 +140,7 @@ With `--json`, a command prints exactly one JSON object on stdout when it succee
 
 ### The error object
 
-With `--json`, a failure prints this on **stderr** and nothing on stdout, except `doctor`, which still prints its checks:
+With `--json`, a failure prints this on **stderr** and nothing on stdout, except `doctor`, which also prints its full report with `"ok": false` on stdout, then the first failing check's error on stderr:
 
 ```json
 {"schema":"motion-guide.error.v1","code":"scene.invalid-camera","class":"scene","exit":4,"message":"...","hint":"...","frame":50,"shot":2}

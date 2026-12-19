@@ -103,8 +103,11 @@ Usage: motion-guide doctor [--json]
 
 Check everything an export needs: FFmpeg with libx264, ffprobe, a test encode
 that must come back tagged BT.709, and a Metal device that draws one frame.
-Exit status 3 when a check fails; each failure names the fix. When ffmpeg or
-ffprobe fails, the test encode is skipped, not failed.
+The report of every check is printed on stdout, even when one fails. The exit
+status is that of the first failing check: 3 for a missing tool, an FFmpeg
+that does not tag BT.709 or no Metal device, 5 if the test encode itself
+fails. Each failure names the fix. When ffmpeg or ffprobe fails, the test
+encode is skipped, not failed.
 ";
 
 pub const LIST_HELP: &str = "\

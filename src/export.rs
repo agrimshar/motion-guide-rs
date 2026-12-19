@@ -80,6 +80,81 @@ pub fn install_signal_cleanup() -> Result<()> {
         .map_err(Error::new)
 }
 
+/// The signal registry is process-wide; every test that touches it, here or
+/// in `doctor`, holds this guard so none drains another's children or stage.
+#[cfg(test)]
+pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A new, empty folder for a test, named for this process and the moment and
+/// made with `create_dir`, so it can never be one that already held files.
+#[cfg(test)]
+pub(crate) fn test_root(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "mg-{label}-{}-{nanos}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&dir).expect("a new folder");
+    dir
+}
+
+/// Run `command` to completion with its child registered for the signal
+/// handler, so an interrupt stops it before its scratch folder is removed.
+/// `input` is written to its stdin; stdout is discarded. Returns the exit
+/// status and stderr.
+pub fn run_tracked(mut command: Command, input: &[u8]) -> std::io::Result<(ExitStatus, String)> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let (mut stdin, mut stderr) = {
+        let mut active = active();
+        let mut child = command.spawn()?;
+        let streams = (
+            child.stdin.take().expect("stdin is piped"),
+            child.stderr.take().expect("stderr is piped"),
+        );
+        active.children.push(child);
+        streams
+    };
+    // Reading while writing keeps a chatty encoder from filling its pipe.
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+        text
+    });
+    // A failed write means the child stopped; its own log says why.
+    let _ = stdin.write_all(input);
+    drop(stdin);
+    let status = loop {
+        let mut active = active();
+        let Some(child) = active.children.first_mut() else {
+            break None;
+        };
+        if let Some(status) = child.try_wait()? {
+            active.children.clear();
+            break Some(status);
+        }
+        drop(active);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let log = reader.join().unwrap_or_default();
+    match status {
+        Some(status) => Ok((status, log)),
+        None => Err(std::io::Error::other("the child was stopped")),
+    }
+}
+
 pub struct Stage(PathBuf);
 
 impl Stage {
@@ -487,30 +562,41 @@ pub fn render_command(
     install_signal_cleanup()?;
     let film = helper::film(helper)?;
     let resolved = film.resolve(selection)?;
-    let destination = out.unwrap_or_else(|| {
-        free_take(
-            &PathBuf::from(format!(
-                "renders/{name}/{name}-{}{}.mp4",
-                pass.name(),
-                film.suffix(&resolved)
-            )),
-            occupied,
-        )
-    });
-    let sidecar = export(
-        helper,
-        &Request {
+    let explicit = out.is_some();
+    let mut destination = out;
+    // A default name is chosen before the export and published after it, so
+    // another render can take it in between. That loses nothing: this render
+    // looks for the next free take, a few times, and only then gives up.
+    for attempt in 1.. {
+        let chosen = destination.take().unwrap_or_else(|| {
+            free_take(
+                &PathBuf::from(format!(
+                    "renders/{name}/{name}-{}{}.mp4",
+                    pass.name(),
+                    film.suffix(&resolved)
+                )),
+                occupied,
+            )
+        });
+        let request = Request {
             name,
             film: &film,
             resolved,
             pass,
-            destination: &destination,
-        },
-    )?;
-    Ok(Rendered {
-        destination,
-        sidecar,
-    })
+            destination: &chosen,
+        };
+        match export(helper, &request) {
+            Ok(sidecar) => {
+                return Ok(Rendered {
+                    destination: chosen,
+                    sidecar,
+                });
+            }
+            Err(error) if !explicit && error.code() == Code::OutputExists && attempt < 5 => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the loop returns")
 }
 
 pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
@@ -723,27 +809,13 @@ mod tests {
     };
     use std::sync::{Mutex, TryLockError};
 
-    /// The signal registry is process-wide; tests that touch it run one at a time.
-    static SERIAL: Mutex<()> = Mutex::new(());
-
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
-        SERIAL
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    use super::serial;
 
     struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(label: &str) -> Scratch {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let dir =
-                std::env::temp_dir().join(format!("mg-{label}-{}-{nanos}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
+            Scratch(test_root(label))
         }
 
         fn path(&self, name: &str) -> PathBuf {

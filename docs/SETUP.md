@@ -47,7 +47,7 @@ You should see a four-second shot of an orange ball crossing a row of posts. The
 
 ## Updating
 
-Pull or copy the new version into a fresh folder, then copy your `films/` folder into it. Run `doctor` and render one shot before you retire the old copy.
+Pull or copy the new version into a fresh folder, then copy your `films/` folder into it. Run `cargo build --release` so the program includes your films, then `doctor`, and render one shot before you retire the old copy.
 
 ## Troubleshooting
 

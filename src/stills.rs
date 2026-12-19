@@ -28,13 +28,24 @@ struct ShotRecord {
 #[derive(Deserialize)]
 struct FilmRecord {
     fps: u32,
+    frames: u32,
     shots: Vec<ShotRecord>,
+}
+
+#[derive(Deserialize)]
+struct MomentRecord {
+    frame: u32,
+    shot: u32,
 }
 
 #[derive(Deserialize)]
 struct RangeRecord {
     first: u32,
     end: u32,
+    frames: u32,
+    shot: Option<u32>,
+    first_moment: MomentRecord,
+    last_moment: MomentRecord,
 }
 
 #[derive(Deserialize)]
@@ -107,7 +118,15 @@ fn inconsistency(record: &Record) -> Option<String> {
         return Some("the film has no frame rate".into());
     }
     let mut next = 0u32;
-    for shot in &film.shots {
+    for (index, shot) in film.shots.iter().enumerate() {
+        if shot.shot as usize != index + 1 {
+            return Some(format!(
+                "the shot at position {} is numbered {}, not {}",
+                index + 1,
+                shot.shot,
+                index + 1
+            ));
+        }
         if shot.first != next || shot.frames == 0 {
             return Some(format!(
                 "shot {} does not start at frame {next} with at least one frame",
@@ -125,11 +144,51 @@ fn inconsistency(record: &Record) -> Option<String> {
     if film.shots.is_empty() {
         return Some("the film has no shots".into());
     }
-    let RangeRecord { first, end } = record.range;
+    if film.frames != next {
+        return Some(format!(
+            "the film says {} frames but its shots add up to {next}",
+            film.frames
+        ));
+    }
+    let range = &record.range;
+    let (first, end) = (range.first, range.end);
     if first >= end || end > next {
         return Some(format!(
             "the frame range {first} to {end} is empty or outside the film's {next} frames"
         ));
+    }
+    if range.frames != end - first {
+        return Some(format!(
+            "the range says {} frames but {first} to {end} is {}",
+            range.frames,
+            end - first
+        ));
+    }
+    let shot_at = |frame: u32| {
+        film.shots
+            .iter()
+            .find(|s| s.first <= frame && frame - s.first < s.frames)
+            .map(|s| s.shot)
+    };
+    for (label, moment, frame) in [
+        ("first", &range.first_moment, first),
+        ("last", &range.last_moment, end - 1),
+    ] {
+        if moment.frame != frame || Some(moment.shot) != shot_at(frame) {
+            return Some(format!(
+                "the range's {label} moment (frame {}, shot {}) is not frame {frame} of the shot table",
+                moment.frame, moment.shot
+            ));
+        }
+    }
+    if let Some(number) = range.shot {
+        let covers = (number as usize)
+            .checked_sub(1)
+            .and_then(|index| film.shots.get(index))
+            .is_some_and(|s| s.first == first && s.first + s.frames == end);
+        if !covers {
+            return Some(format!("the range is not exactly shot {number}"));
+        }
     }
     None
 }
@@ -260,20 +319,22 @@ pub fn write(mp4: &Path, folder: Option<PathBuf>) -> Result<Written> {
     // else, when this function ends or a signal arrives.
     let stage = Stage::create(parent)?;
     extract(mp4, stage.path(), &wanted)?;
+    // Only this child folder is published. The staging folder stays here,
+    // owned, until it is removed, so nothing can take its place and be deleted
+    // with it.
+    let payload = stage.path().join("stills");
+    fs::create_dir(&payload)?;
     let mut written = Vec::new();
     for still in stills {
         let index = wanted
             .binary_search(&(still.frame - record.range.first))
             .expect("every planned frame was requested");
         let from = stage.path().join(format!("{:04}.png", index + 1));
-        let to = stage.path().join(&still.name);
+        let to = payload.join(&still.name);
         fs::copy(&from, &to)?;
         written.push((still, folder.join(to.file_name().expect("a file name"))));
     }
-    for index in 0..wanted.len() {
-        fs::remove_file(stage.path().join(format!("{:04}.png", index + 1)))?;
-    }
-    rename_new(stage.path(), &folder).map_err(|e| match e.kind() {
+    rename_new(&payload, &folder).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => Error::coded(
             Code::OutputExists,
             format!("Refusing to overwrite {}", folder.display()),
@@ -315,7 +376,8 @@ fn extract(mp4: &Path, into: &Path, wanted: &[u32]) -> Result<()> {
         .map(|n| format!("eq(n\\,{n})"))
         .collect::<Vec<_>>()
         .join("+");
-    let output = Command::new("ffmpeg")
+    let mut command = Command::new("ffmpeg");
+    command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(mp4)
         .arg("-vf")
@@ -323,18 +385,16 @@ fn extract(mp4: &Path, into: &Path, wanted: &[u32]) -> Result<()> {
             "select={select},scale=in_color_matrix=bt709:out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=rgb24"
         ))
         .args(["-fps_mode", "passthrough"])
-        .arg(into.join("%04d.png"))
-        .output()
-        .map_err(|e| tool_error("ffmpeg", &e))?;
+        .arg(into.join("%04d.png"));
+    let (status, log) = export::run_tracked(command, &[]).map_err(|e| tool_error("ffmpeg", &e))?;
     let written = fs::read_dir(into)?.count();
-    if !output.status.success() || written != wanted.len() {
+    if !status.success() || written != wanted.len() {
         return Err(Error::coded(
             Code::EncoderFailed,
             format!(
-                "ffmpeg wrote {written} of {} stills ({}). {}",
+                "ffmpeg wrote {written} of {} stills ({status}). {}",
                 wanted.len(),
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
+                log.trim()
             ),
         ));
     }
@@ -362,41 +422,148 @@ mod tests {
 
     const STARTER: [(u32, u32, u32); 2] = [(1, 0, 48), (2, 48, 48)];
 
-    fn record(shots: &str, range: (u32, u32), fps: u32) -> Record {
-        serde_json::from_str(&format!(
-            r#"{{"schema":"{}","film":{{"fps":{fps},"shots":{shots}}},"range":{{"first":{},"end":{}}},"mp4":{{"sha256":"x"}}}}"#,
-            export::SCHEMA, range.0, range.1
-        ))
-        .unwrap()
+    /// A record as `render` writes it for Starter's frames 0 to 96, edited by
+    /// `edit` before it is read.
+    fn record(edit: impl FnOnce(&mut Value)) -> Record {
+        serde_json::from_value(record_value(edit)).unwrap()
     }
 
-    const TWO_SHOTS: &str =
-        r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":48,"frames":48}]"#;
+    fn record_value(edit: impl FnOnce(&mut Value)) -> Value {
+        let moment = |frame: u32, shot: u32| json!({ "frame": frame, "shot": shot });
+        let mut value = json!({
+            "schema": export::SCHEMA,
+            "film": {
+                "fps": 24,
+                "frames": 96,
+                "shots": [
+                    { "shot": 1, "first": 0, "frames": 48 },
+                    { "shot": 2, "first": 48, "frames": 48 },
+                ],
+            },
+            "range": {
+                "first": 0, "end": 96, "frames": 96, "shot": null,
+                "first_moment": moment(0, 1), "last_moment": moment(95, 2),
+            },
+            "mp4": { "sha256": "x" },
+        });
+        edit(&mut value);
+        value
+    }
+
+    /// The record of `render --shot 2`, which is frames 48 to 96.
+    fn shot_two(value: &mut Value) {
+        value["range"] = json!({
+            "first": 48, "end": 96, "frames": 48, "shot": 2,
+            "first_moment": { "frame": 48, "shot": 2 },
+            "last_moment": { "frame": 95, "shot": 2 },
+        });
+    }
 
     // Intent: an export record whose numbers cannot describe the film is
     // refused before any arithmetic or output.
     #[test]
     fn a_record_that_does_not_describe_a_film_is_refused() {
-        assert_eq!(inconsistency(&record(TWO_SHOTS, (0, 96), 24)), None);
-        assert_eq!(inconsistency(&record(TWO_SHOTS, (45, 50), 24)), None);
-        let gap = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":49,"frames":48}]"#;
-        let overlap = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":47,"frames":48}]"#;
-        let late = r#"[{"shot":1,"first":1,"frames":48}]"#;
-        let empty_shot = r#"[{"shot":1,"first":0,"frames":0}]"#;
-        let overflow = r#"[{"shot":1,"first":0,"frames":4294967295},{"shot":2,"first":4294967295,"frames":2}]"#;
-        for (name, bad) in [
-            ("a gap", record(gap, (0, 96), 24)),
-            ("an overlap", record(overlap, (0, 95), 24)),
-            ("a late first shot", record(late, (1, 40), 24)),
-            ("an empty shot", record(empty_shot, (0, 1), 24)),
-            ("overflowing shots", record(overflow, (0, 5), 24)),
-            ("no shots", record("[]", (0, 1), 24)),
-            ("no frame rate", record(TWO_SHOTS, (0, 96), 0)),
-            ("an inverted range", record(TWO_SHOTS, (50, 45), 24)),
-            ("an empty range", record(TWO_SHOTS, (7, 7), 24)),
-            ("a range past the film", record(TWO_SHOTS, (0, 97), 24)),
-        ] {
-            assert!(inconsistency(&bad).is_some(), "{name} was accepted");
+        assert_eq!(inconsistency(&record(|_| {})), None);
+        assert_eq!(inconsistency(&record(shot_two)), None);
+        assert_eq!(
+            inconsistency(&record(|v| {
+                v["range"] = json!({
+                    "first": 45, "end": 50, "frames": 5, "shot": null,
+                    "first_moment": { "frame": 45, "shot": 1 },
+                    "last_moment": { "frame": 49, "shot": 2 },
+                });
+            })),
+            None
+        );
+        let edits: [(&str, Box<dyn Fn(&mut Value)>); 19] = [
+            (
+                "a gap",
+                Box::new(|v| v["film"]["shots"][1]["first"] = json!(49)),
+            ),
+            (
+                "an overlap",
+                Box::new(|v| v["film"]["shots"][1]["first"] = json!(47)),
+            ),
+            (
+                "a late first shot",
+                Box::new(|v| v["film"]["shots"][0]["first"] = json!(1)),
+            ),
+            (
+                "an empty shot",
+                Box::new(|v| v["film"]["shots"][0]["frames"] = json!(0)),
+            ),
+            (
+                "overflowing shots",
+                Box::new(|v| {
+                    v["film"]["shots"][0]["frames"] = json!(u32::MAX);
+                    v["film"]["shots"][1]["first"] = json!(u32::MAX);
+                }),
+            ),
+            ("no shots", Box::new(|v| v["film"]["shots"] = json!([]))),
+            ("no frame rate", Box::new(|v| v["film"]["fps"] = json!(0))),
+            (
+                "a wrong film total",
+                Box::new(|v| v["film"]["frames"] = json!(95)),
+            ),
+            (
+                "an inverted range",
+                Box::new(|v| {
+                    v["range"]["first"] = json!(50);
+                    v["range"]["end"] = json!(45);
+                }),
+            ),
+            ("an empty range", Box::new(|v| v["range"]["end"] = json!(0))),
+            (
+                "a range past the film",
+                Box::new(|v| v["range"]["end"] = json!(97)),
+            ),
+            (
+                "a wrong frame count",
+                Box::new(|v| v["range"]["frames"] = json!(95)),
+            ),
+            (
+                "a zero shot number",
+                Box::new(|v| v["film"]["shots"][0]["shot"] = json!(0)),
+            ),
+            (
+                "a repeated shot number",
+                Box::new(|v| v["film"]["shots"][1]["shot"] = json!(1)),
+            ),
+            (
+                "shots out of order",
+                Box::new(|v| {
+                    v["film"]["shots"][0]["shot"] = json!(2);
+                    v["film"]["shots"][1]["shot"] = json!(1);
+                }),
+            ),
+            // Shot 2 moved to frames 0 to 48 with everything else left alone:
+            // the same length, the same shot and the same end moments.
+            (
+                "shot two's range moved to 0 to 48",
+                Box::new(|v| {
+                    shot_two(v);
+                    v["range"]["first"] = json!(0);
+                    v["range"]["end"] = json!(48);
+                }),
+            ),
+            (
+                "a first moment in another shot",
+                Box::new(|v| v["range"]["first_moment"]["shot"] = json!(2)),
+            ),
+            (
+                "a last moment on another frame",
+                Box::new(|v| v["range"]["last_moment"]["frame"] = json!(94)),
+            ),
+            (
+                "a shot that is not the range",
+                Box::new(|v| v["range"]["shot"] = json!(1)),
+            ),
+        ];
+        for (name, edit) in edits {
+            assert!(
+                inconsistency(&record(edit)).is_some(),
+                "{name} was accepted"
+            );
         }
     }
 
@@ -404,15 +571,10 @@ mod tests {
     // MP4 and record are left as they were.
     #[test]
     fn an_inconsistent_record_writes_nothing_and_changes_nothing() {
-        let dir = std::env::temp_dir().join(format!("mg-stills-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = export::test_root("stills-bad");
         let mp4 = dir.join("a.mp4");
         std::fs::write(&mp4, "not a video").unwrap();
-        let shots = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":49,"frames":47}]"#;
-        let text = format!(
-            r#"{{"schema":"{}","film":{{"fps":24,"shots":{shots}}},"range":{{"first":0,"end":96}},"mp4":{{"sha256":"x"}}}}"#,
-            export::SCHEMA
-        );
+        let text = record_value(|v| v["film"]["shots"][1]["first"] = json!(49)).to_string();
         std::fs::write(dir.join("a.json"), &text).unwrap();
         let error = write(&mp4, Some(dir.join("out"))).err().expect("an error");
         let mut left: Vec<String> = std::fs::read_dir(&dir)
@@ -437,10 +599,10 @@ mod tests {
     // after the early check.
     #[test]
     fn publishing_refuses_any_existing_destination_and_keeps_both_folders() {
-        let dir = std::env::temp_dir().join(format!("mg-stills-rename-{}", std::process::id()));
+        let dir = export::test_root("stills-rename");
         let (from, taken, free) = (dir.join("from"), dir.join("taken"), dir.join("free"));
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::create_dir(&from).unwrap();
+        std::fs::create_dir(&taken).unwrap();
         std::fs::write(from.join("a.png"), "x").unwrap();
         let refused = rename_new(&from, &taken).unwrap_err();
         let both = (from.join("a.png").exists(), taken.exists());

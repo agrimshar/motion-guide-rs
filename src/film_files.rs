@@ -84,8 +84,8 @@ mod tests {
     // build would compile.
     #[test]
     fn only_valid_files_are_films_and_the_rest_say_why() {
-        let folder = std::env::temp_dir().join(format!("mg-scan-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("folder.rs")).unwrap();
+        let folder = crate::export::test_root("scan");
+        std::fs::create_dir(folder.join("folder.rs")).unwrap();
         for name in [
             "b.rs",
             "a.rs",

@@ -8,10 +8,7 @@ use crate::{
     probe::Expected,
 };
 use serde_json::{Value, json};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
+use std::process::Command;
 
 pub struct Check {
     pub name: &'static str,
@@ -66,31 +63,15 @@ fn encode_roundtrip() -> Result<String> {
 }
 
 fn encode_into(out: &std::path::Path) -> Result<String> {
-    let mut encoder = Command::new("ffmpeg")
-        .args(ffmpeg_arguments(24, out))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| tool_error("ffmpeg", &e))?;
-    let frame = vec![0x80u8; FRAME_BYTES];
-    let mut input = encoder.stdin.take().expect("encoder stdin is piped");
-    for _ in 0..ROUNDTRIP_FRAMES {
-        // A failed write means the encoder stopped; its own log says why.
-        if input.write_all(&frame).is_err() {
-            break;
-        }
-    }
-    drop(input);
-    let finished = encoder.wait_with_output()?;
-    if !finished.status.success() {
+    let mut command = Command::new("ffmpeg");
+    command.args(ffmpeg_arguments(24, out));
+    let frame = vec![0x80u8; FRAME_BYTES * ROUNDTRIP_FRAMES as usize];
+    let (status, log) =
+        export::run_tracked(command, &frame).map_err(|e| tool_error("ffmpeg", &e))?;
+    if !status.success() {
         return Err(Error::coded(
             Code::EncoderFailed,
-            format!(
-                "The test encode failed ({}). {}",
-                finished.status,
-                String::from_utf8_lossy(&finished.stderr).trim()
-            ),
+            format!("The test encode failed ({status}). {}", log.trim()),
         ));
     }
     verify_file(
@@ -195,9 +176,8 @@ mod tests {
     // used survives.
     #[test]
     fn the_test_encode_removes_only_its_own_scratch_folder() {
-        let sentinel =
-            std::env::temp_dir().join(format!("motion-guide-doctor-{}", std::process::id()));
-        std::fs::create_dir_all(&sentinel).unwrap();
+        let _serial = export::serial();
+        let sentinel = export::test_root("doctor-sentinel");
         std::fs::write(sentinel.join("keep"), "theirs").unwrap();
         let before = scratch_folders();
         let outcome = encode_roundtrip();

@@ -325,3 +325,74 @@ fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
     assert!(exits_soon(renderer), "renderer {renderer} still running");
     assert!(exits_soon(encoder), "encoder {encoder} still running");
 }
+
+// Intent: `doctor` writes its test clip in scratch space of its own, and an
+// interrupt stops the encoder before that space is removed, as for `render`.
+#[test]
+fn an_interrupted_doctor_stops_its_encoder_and_removes_its_scratch_folder() {
+    let dir = TempDir::new("doctor-interrupted");
+    let pid_file = dir.path("encoder.pid");
+    let path = path_with_ffmpeg_stub(
+        &dir,
+        &format!(
+            "case \"$*\" in\n  *-encoders*) echo ' V....D libx264 stub'; exit 0;;\n  *-version*) echo 'ffmpeg version stub'; exit 0;;\nesac\necho $$ > '{}'\nexec sleep 60",
+            pid_file.display()
+        ),
+    );
+    fs::write(
+        dir.path("bin/ffprobe"),
+        "#!/bin/sh\necho 'ffprobe version stub'\n",
+    )
+    .unwrap();
+    Command::new("chmod")
+        .arg("+x")
+        .arg(dir.path("bin/ffprobe"))
+        .status()
+        .unwrap();
+    fs::create_dir(dir.path("tmp")).unwrap();
+    let mut cli = Command::new(CLI)
+        .arg("doctor")
+        .env("PATH", path)
+        .env("TMPDIR", dir.path("tmp"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let encoder = wait_for_pid(&pid_file);
+    assert_eq!(dir.list("tmp").len(), 1, "no scratch folder while encoding");
+
+    // SAFETY: sends SIGINT to the child this test just started.
+    unsafe { libc::kill(cli.id() as i32, libc::SIGINT) };
+    assert!(!cli.wait().unwrap().success());
+    assert!(exits_soon(encoder), "encoder {encoder} still running");
+    assert_eq!(dir.list("tmp"), Vec::<String>::new());
+}
+
+// Intent: a default name another render takes first is not an error. The
+// stand-in renderer makes the chosen take itself while it draws, as a second
+// render finishing first would.
+#[test]
+fn a_default_take_taken_during_the_render_moves_on_to_the_next_take() {
+    require_ffmpeg();
+    let dir = TempDir::new("take-race");
+    let folder = dir.path("renders/starter");
+    let rival = folder.join("starter-guide-f0-1.mp4");
+    let helper = fake_helper(
+        &dir,
+        &format!(
+            "mkdir -p '{0}'; [ -e '{1}' ] || echo rival > '{1}'; {2}",
+            folder.display(),
+            rival.display(),
+            GREY_FRAMES
+        ),
+    );
+    let output = Command::new(STAND_IN)
+        .arg(&helper)
+        .args(["render", "--frames", "2"])
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(fs::read_to_string(&rival).unwrap(), "rival\n");
+    assert!(folder.join("starter-guide-f0-1-take2.mp4").is_file());
+    assert!(folder.join("starter-guide-f0-1-take2.json").is_file());
+}

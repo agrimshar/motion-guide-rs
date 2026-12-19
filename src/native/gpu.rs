@@ -58,6 +58,15 @@ fn uniform(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
+/// How many triangles to allocate room for when a frame needs `count` and a
+/// storage buffer may hold `limit` bytes: the next power of two, but never
+/// more than the limit allows, so a scene that fits is not refused for the
+/// rounding. None when `count` itself does not fit.
+fn triangle_capacity(count: u64, limit: u64) -> Option<u64> {
+    let largest = limit / TRIANGLE_BYTES;
+    (count <= largest).then(|| count.next_power_of_two().min(largest))
+}
+
 fn triangle_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("triangles"),
@@ -243,14 +252,14 @@ impl Renderer {
 
     fn reserve(&mut self, count: u64) -> Result<()> {
         let limit = self.device.limits().max_storage_buffer_binding_size;
-        if count * TRIANGLE_BYTES > limit {
+        let Some(capacity) = triangle_capacity(count, limit) else {
             return Err(Error::coded(
                 Code::SceneTooLarge,
                 format!("{count} triangles do not fit the {limit} byte buffer limit"),
             ));
-        }
+        };
         if count * TRIANGLE_BYTES > self.triangles.size() {
-            self.triangles = triangle_buffer(&self.device, count.next_power_of_two());
+            self.triangles = triangle_buffer(&self.device, capacity);
             self.sky_group = bind_group(
                 &self.device,
                 &self.layout,
@@ -412,6 +421,27 @@ pub const RING_SIZE: usize = RING;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Intent: growing the triangle buffer rounds up but never past the
+    // device limit, so a scene that fits is drawn and one that does not is
+    // refused as scene.too-large.
+    #[test]
+    fn triangle_room_rounds_up_but_stays_within_the_buffer_limit() {
+        let limit = 1000 * TRIANGLE_BYTES;
+        assert_eq!(triangle_capacity(0, limit), Some(1));
+        assert_eq!(triangle_capacity(300, limit), Some(512));
+        assert_eq!(triangle_capacity(512, limit), Some(512));
+        assert_eq!(triangle_capacity(513, limit), Some(1000));
+        assert_eq!(triangle_capacity(1000, limit), Some(1000));
+        assert_eq!(triangle_capacity(1001, limit), None);
+        // 2,097,153 triangles in a 128 MiB binding: rounding to a power of two
+        // would be 4,194,304 triangles (176 MiB), so room stops at the limit.
+        let binding = 128 * 1024 * 1024;
+        assert_eq!(
+            triangle_capacity(2_097_153, binding),
+            Some(binding / TRIANGLE_BYTES)
+        );
+    }
 
     #[test]
     fn rgba_readback_loses_only_alpha() {

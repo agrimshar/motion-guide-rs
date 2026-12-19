@@ -90,6 +90,14 @@ fn a_person_goes_from_doctor_to_a_verified_export() {
         .unwrap()["mp4"]["sha256"]
     );
 
+    // Shot 2 of the custom film, as docs/DIRECTING.md shows it.
+    let second_shot = run(&bin, &project, &["render", "my-film", "--shot", "2"]);
+    assert!(second_shot.status.success(), "{}", stderr(&second_shot));
+    parity::assert_stream(
+        &project.join("renders/my-film/my-film-guide-shot02.mp4"),
+        48,
+    );
+
     let full = run(&bin, &project, &["render", "my-film"]);
     assert!(full.status.success(), "{}", stderr(&full));
     let mp4 = project.join("renders/my-film/my-film-guide.mp4");
@@ -271,6 +279,16 @@ fn an_agent_goes_from_doctor_to_a_verified_export_with_json_only() {
             .unwrap()
             .ends_with("my-film-guide-shot01.mp4")
     );
+
+    // Shot 2 of the custom film.
+    let second_shot = json_out(&run(
+        &bin,
+        &project,
+        &["render", "my-film", "--shot=2", "--json"],
+    ));
+    assert_eq!(second_shot["export"]["range"]["shot"], 2);
+    assert_eq!(second_shot["export"]["range"]["first"], 48);
+    parity::assert_stream(&project.join(second_shot["mp4"].as_str().unwrap()), 48);
 
     // The full film: hashed, with its export time, and its stills.
     let full = json_out(&run(&bin, &project, &["render", "my-film", "--json"]));
