@@ -376,13 +376,15 @@ fn a_default_take_taken_during_the_render_moves_on_to_the_next_take() {
     let dir = TempDir::new("take-race");
     let folder = dir.path("renders/starter");
     let rival = folder.join("starter-guide-f0-1.mp4");
+    let runs = dir.path("renderer-runs");
     let helper = fake_helper(
         &dir,
         &format!(
-            "mkdir -p '{0}'; [ -e '{1}' ] || echo rival > '{1}'; {2}",
+            "mkdir -p '{0}'; echo run >> '{3}'; [ -e '{1}' ] || echo rival > '{1}'; {2}",
             folder.display(),
             rival.display(),
-            GREY_FRAMES
+            GREY_FRAMES,
+            runs.display()
         ),
     );
     let output = Command::new(STAND_IN)
@@ -395,4 +397,11 @@ fn a_default_take_taken_during_the_render_moves_on_to_the_next_take() {
     assert_eq!(fs::read_to_string(&rival).unwrap(), "rival\n");
     assert!(folder.join("starter-guide-f0-1-take2.mp4").is_file());
     assert!(folder.join("starter-guide-f0-1-take2.json").is_file());
+    // Only the publication moves on; the frames are not drawn a second time.
+    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    let sidecar: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(folder.join("starter-guide-f0-1-take2.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sidecar["mp4"]["file"], "starter-guide-f0-1-take2.mp4");
 }

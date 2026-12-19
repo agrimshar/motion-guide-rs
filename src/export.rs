@@ -197,6 +197,10 @@ pub struct Request<'a> {
     pub pass: Pass,
     /// The MP4 path; the sidecar is the same path ending in .json.
     pub destination: &'a Path,
+    /// Set for a default name: the take-less path `destination` was chosen
+    /// from. If another render takes that name while this one runs, publication
+    /// moves to the next free take instead of repeating the export.
+    pub retake: Option<&'a Path>,
 }
 
 #[derive(Serialize)]
@@ -562,44 +566,32 @@ pub fn render_command(
     install_signal_cleanup()?;
     let film = helper::film(helper)?;
     let resolved = film.resolve(selection)?;
-    let explicit = out.is_some();
-    let mut destination = out;
-    // A default name is chosen before the export and published after it, so
-    // another render can take it in between. That loses nothing: this render
-    // looks for the next free take, a few times, and only then gives up.
-    for attempt in 1.. {
-        let chosen = destination.take().unwrap_or_else(|| {
-            free_take(
-                &PathBuf::from(format!(
-                    "renders/{name}/{name}-{}{}.mp4",
-                    pass.name(),
-                    film.suffix(&resolved)
-                )),
-                occupied,
-            )
-        });
-        let request = Request {
+    let default_base = PathBuf::from(format!(
+        "renders/{name}/{name}-{}{}.mp4",
+        pass.name(),
+        film.suffix(&resolved)
+    ));
+    let (chosen, retake) = match out {
+        Some(out) => (out, None),
+        None => (
+            free_take(&default_base, occupied),
+            Some(default_base.as_path()),
+        ),
+    };
+    export(
+        helper,
+        &Request {
             name,
             film: &film,
             resolved,
             pass,
             destination: &chosen,
-        };
-        match export(helper, &request) {
-            Ok(sidecar) => {
-                return Ok(Rendered {
-                    destination: chosen,
-                    sidecar,
-                });
-            }
-            Err(error) if !explicit && error.code() == Code::OutputExists && attempt < 5 => {}
-            Err(error) => return Err(error),
-        }
-    }
-    unreachable!("the loop returns")
+            retake,
+        },
+    )
 }
 
-pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
+pub fn export(helper: &Helper, request: &Request) -> Result<Rendered> {
     let destination = request.destination;
     let json_path = sidecar_path(destination);
     if destination
@@ -689,7 +681,7 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
             .map(Moment::from)
             .expect("range was resolved against this film")
     };
-    let sidecar = Sidecar {
+    let mut sidecar = Sidecar {
         schema: SCHEMA,
         upstream: Upstream {
             repository: upstream::REPOSITORY,
@@ -739,13 +731,35 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
         export_seconds: (seconds_taken * 1e4).round() / 1e4,
     };
     let staged_json = stage.0.join("output.json");
-    write_in_stage(
-        &staged_json,
-        &(serde_json::to_string_pretty(&sidecar)? + "\n"),
-    )?;
-
-    publish(&staged_mp4, &staged_json, destination, &json_path)?;
-    Ok(sidecar)
+    let mut destination = destination.to_path_buf();
+    // A default name was free when the export started and may not be now. Only
+    // the no-overwrite publication is repeated, with the new take's name in the
+    // sidecar; the frames are already encoded.
+    for attempt in 1.. {
+        write_in_stage(
+            &staged_json,
+            &(serde_json::to_string_pretty(&sidecar)? + "\n"),
+        )?;
+        let json_path = sidecar_path(&destination);
+        match publish(&staged_mp4, &staged_json, &destination, &json_path) {
+            Ok(()) => break,
+            Err(error) if error.code() == Code::OutputExists && attempt < 5 => {
+                let Some(base) = request.retake else {
+                    return Err(error);
+                };
+                destination = free_take(base, occupied);
+                sidecar.mp4.file = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Rendered {
+        destination,
+        sidecar,
+    })
 }
 
 /// Write a file inside the stage under the signal lock, for the reason in
@@ -1018,6 +1032,7 @@ mod tests {
             resolved: film.resolve(Selection::default()).unwrap(),
             pass: Pass::Guide,
             destination: out,
+            retake: None,
         }
     }
 

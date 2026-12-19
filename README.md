@@ -21,8 +21,9 @@ Open Terminal in this folder (type `cd `, drag the folder in, press Return) and 
 cargo build --release
 target/release/motion-guide doctor
 target/release/motion-guide render
-open renders/starter/starter-guide.mp4
 ```
+
+Open the MP4 path that `render` printed. The first run writes `renders/starter/starter-guide.mp4`; a later run writes a `-takeN` file next to it, so open the path it printed, not that first name.
 
 `doctor` checks FFmpeg, ffprobe and your GPU and tells you the fix for
 anything missing. `render` exports the four-second Starter film: a ball

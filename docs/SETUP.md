@@ -40,8 +40,9 @@ The build takes a few minutes the first time and needs Apple's command line tool
 
 ```sh
 target/release/motion-guide render
-open renders/starter/starter-guide.mp4
 ```
+
+Open the MP4 path that `render` printed. The first run writes `renders/starter/starter-guide.mp4`; a later run writes a `-takeN` file next to it, so open the path it printed, not that first name.
 
 You should see a four-second shot of an orange ball crossing a row of posts. The wide shot cuts to a close tracking shot at two seconds. Next to the MP4 is a `.json` record of the cuts, frame count, GPU, export time and checksum. Rendering again writes a new `-takeN` file, such as `starter-guide-take2.mp4`, instead of replacing the first; the command prints the path it wrote.
 

@@ -57,8 +57,12 @@ const ROUNDTRIP_FRAMES: u32 = 2;
 /// an export does, so an FFmpeg that cannot tag BT.709 is found here and not
 /// after a long render.
 fn encode_roundtrip() -> Result<String> {
+    encode_roundtrip_in(&std::env::temp_dir())
+}
+
+fn encode_roundtrip_in(scratch_parent: &std::path::Path) -> Result<String> {
     export::install_signal_cleanup()?;
-    let stage = Stage::create(&std::env::temp_dir())?;
+    let stage = Stage::create(scratch_parent)?;
     encode_into(&stage.path().join("check.mp4"))
 }
 
@@ -172,32 +176,25 @@ mod tests {
     use super::*;
 
     // Intent: the test encode makes its own scratch folder and removes only
-    // that one, so a folder that already has the name an earlier version
-    // used survives.
+    // that one, so the folder an earlier version named by process id alone,
+    // which may hold someone else's files, survives.
     #[test]
     fn the_test_encode_removes_only_its_own_scratch_folder() {
         let _serial = export::serial();
-        let sentinel = export::test_root("doctor-sentinel");
-        std::fs::write(sentinel.join("keep"), "theirs").unwrap();
-        let before = scratch_folders();
-        let outcome = encode_roundtrip();
-        let kept = std::fs::read_to_string(sentinel.join("keep"));
-        std::fs::remove_dir_all(&sentinel).unwrap();
+        let parent = export::test_root("doctor-scratch");
+        let earlier = parent.join(format!("motion-guide-doctor-{}", std::process::id()));
+        std::fs::create_dir(&earlier).unwrap();
+        std::fs::write(earlier.join("keep"), "theirs").unwrap();
+        let outcome = encode_roundtrip_in(&parent);
+        let kept = std::fs::read_to_string(earlier.join("keep"));
+        let left: Vec<_> = std::fs::read_dir(&parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        std::fs::remove_dir_all(&parent).unwrap();
         outcome.unwrap();
         assert_eq!(kept.unwrap(), "theirs");
-        assert_eq!(scratch_folders(), before);
-    }
-
-    fn scratch_folders() -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| {
-                name.starts_with(&format!(".motion-guide-stage-{}-", std::process::id()))
-            })
-            .collect();
-        names.sort();
-        names
+        assert_eq!(left, vec![earlier.file_name().unwrap().to_str().unwrap()]);
     }
 
     // Intent: a test encode that did not run because a tool failed is shown
