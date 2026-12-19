@@ -83,12 +83,15 @@ Windows and Intel Macs are not supported.
 
 ## Checks
 
+GitHub Actions runs formatting, Clippy with warnings denied, and the test suite on a hosted Apple Silicon Mac for every push and pull request. It checks for a usable wgpu Metal adapter before choosing the test suite. When the runner accepts Metal, it runs `cargo test`; otherwise it runs the GPU-independent tests and leaves the Metal-dependent journeys for a local Apple Silicon Mac.
+
+Run the complete gate locally with FFmpeg on an Apple Silicon Mac:
+
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-The tests need FFmpeg and a Metal Mac and fail, not skip, without them.
-[`AGENTS.md`](AGENTS.md) says what each test group covers.
+The test groups and their coverage are listed in [`AGENTS.md`](AGENTS.md).
 
 Adapted from [upstream's README](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/README.md) (MIT, Chase AI).
 

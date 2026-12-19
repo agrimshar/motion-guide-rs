@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - name: Install Rust
+        run: rustup update
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build adapter probe
+        run: cargo build --release
+
+      - name: Probe Metal adapter
+        id: metal
+        shell: bash
+        run: |
+          set +e
+          target/release/motion-guide doctor --json > doctor.json 2> doctor.err
+          doctor_status=$?
+          set -e
+          if jq -e '.checks[] | select(.name == "Metal" and .ok == true)' doctor.json >/dev/null; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            jq -r '.checks[] | select(.name == "Metal") | "wgpu Metal adapter: \(.detail)"' doctor.json
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "wgpu did not accept a Metal adapter; GPU-dependent journey tests run locally only."
+            cat doctor.json
+            cat doctor.err
+            if [[ $doctor_status -eq 0 ]]; then
+              echo "Doctor reported success without a Metal result." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Run full test suite
+        if: steps.metal.outputs.available == 'true'
+        run: cargo test
+
+      - name: Run GPU-independent tests
+        if: steps.metal.outputs.available != 'true'
+        run: cargo test --lib --test docs --test upstream_docs --test export_pipeline
