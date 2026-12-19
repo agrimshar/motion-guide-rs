@@ -606,14 +606,23 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Rendered> {
                 .hint("End the --out file name with .mp4."),
         );
     }
-    for path in [destination, json_path.as_path()] {
-        if occupied(path) {
+    // A default name can be taken between choosing it and here, as it can
+    // during the render, so it moves on to the next take; an explicit one
+    // is refused.
+    let taken = [destination, json_path.as_path()]
+        .into_iter()
+        .find(|path| occupied(path));
+    let chosen = match (taken, request.retake) {
+        (None, _) => destination.to_path_buf(),
+        (Some(_), Some(base)) => free_take(base, occupied),
+        (Some(path), None) => {
             return Err(Error::coded(
                 Code::OutputExists,
                 format!("Refusing to overwrite {}", path.display()),
             ));
         }
-    }
+    };
+    let destination = chosen.as_path();
     let folder = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1140,6 +1149,37 @@ mod tests {
         assert!(error.to_string().contains("Cannot run helper"), "{error}");
         assert!(nothing_registered());
         assert_eq!(fs::read_dir(scratch.path("out")).unwrap().count(), 0);
+    }
+
+    // Intent: a default name taken before the export starts moves on to the
+    // next take, while the same collision on an explicit --out is a refusal.
+    // The absent helper fails after the existence check, so the error shows
+    // which side of that check each request reached.
+    #[test]
+    fn a_taken_default_name_passes_the_preflight_and_an_explicit_one_does_not() {
+        let _serial = serial();
+        let scratch = Scratch::new("preflight");
+        let film = starter();
+        let base = scratch.path("out/clip.mp4");
+        fs::create_dir_all(scratch.path("out")).unwrap();
+        fs::write(&base, "rival").unwrap();
+        let helper = helper_at(scratch.path("absent-helper"));
+        let default_name = Request {
+            retake: Some(&base),
+            ..request(&film, &base)
+        };
+        let Err(moved_on) = export(&helper, &default_name) else {
+            panic!("export succeeded without a helper");
+        };
+        assert!(
+            moved_on.to_string().contains("Cannot run helper"),
+            "{moved_on}"
+        );
+        let Err(refused) = export(&helper, &request(&film, &base)) else {
+            panic!("export overwrote an explicit destination");
+        };
+        assert_eq!(refused.code(), Code::OutputExists);
+        assert_eq!(fs::read_to_string(&base).unwrap(), "rival");
     }
 
     #[test]
