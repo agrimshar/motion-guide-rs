@@ -3,7 +3,7 @@
 //! 256-byte-aligned buffers and packed to RGB24.
 
 use super::scene::{Camera, HEIGHT, Scene, Triangle, WIDTH};
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 use std::{io::Write, sync::mpsc};
 
 pub const SHADER: &str = include_str!("shader.wgsl");
@@ -43,7 +43,10 @@ pub struct Renderer {
 }
 
 fn gpu_error(what: &str, error: impl std::fmt::Display) -> Error {
-    Error::new(format!("Metal unavailable: {what}: {error}"))
+    Error::coded(
+        Code::MetalUnavailable,
+        format!("Metal unavailable: {what}: {error}"),
+    )
 }
 
 fn uniform(device: &wgpu::Device) -> wgpu::Buffer {
@@ -369,7 +372,10 @@ impl Renderer {
                         .map_err(|e| gpu_error("waiting for the GPU", e))?;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err(Error::new("Metal unavailable: frame readback was lost"));
+                    return Err(Error::coded(
+                        Code::MetalUnavailable,
+                        "Metal unavailable: frame readback was lost",
+                    ));
                 }
             }
         }

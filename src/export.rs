@@ -8,7 +8,7 @@
 //! both files then exist and are kept, or the first link is rolled back.
 
 use crate::{
-    error::{Error, Result},
+    error::{Code, Error, Result},
     hash::sha256_file,
     helper::{self, HEIGHT, Helper, Pass, WIDTH},
     probe::{self, Expected},
@@ -105,6 +105,7 @@ impl Drop for Stage {
 }
 
 pub struct Request<'a> {
+    pub name: &'a str,
     pub film: &'a Film,
     pub resolved: Resolved,
     pub pass: Pass,
@@ -174,7 +175,7 @@ struct EncoderInfo {
 
 #[derive(Serialize)]
 struct FilmInfo {
-    name: &'static str,
+    name: String,
     fps: u32,
     frames: u32,
     shots: Vec<ShotRow>,
@@ -284,17 +285,35 @@ pub fn ffmpeg_arguments(fps: u32, out: &Path) -> Vec<String> {
     args
 }
 
+fn missing_code(tool: &str) -> Code {
+    if tool == "ffprobe" {
+        Code::FfprobeMissing
+    } else {
+        Code::FfmpegMissing
+    }
+}
+
+/// A tool that cannot be started: absent from PATH is a setup problem with a
+/// known fix; anything else is reported as the system said it.
+pub fn tool_error(tool: &str, error: &std::io::Error) -> Error {
+    if error.kind() == ErrorKind::NotFound {
+        Error::coded(missing_code(tool), format!("{tool} was not found on PATH"))
+    } else {
+        Error::coded(missing_code(tool), format!("Cannot run {tool}: {error}"))
+    }
+}
+
 pub fn tool_version(tool: &str) -> Result<String> {
     let output = Command::new(tool)
         .arg("-version")
         .output()
-        .map_err(|e| Error::new(format!("Cannot run {tool}: {e}")))?;
+        .map_err(|e| tool_error(tool, &e))?;
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .next()
         .map(str::to_string)
         .filter(|_| output.status.success())
-        .ok_or_else(|| Error::new(format!("{tool} -version failed")))
+        .ok_or_else(|| Error::coded(missing_code(tool), format!("{tool} -version failed")))
 }
 
 fn spawn_pair(
@@ -337,7 +356,7 @@ fn spawn_pair(
         Err(e) => {
             let _ = renderer.kill();
             let _ = renderer.wait();
-            Err(Error::new(format!("Cannot run ffmpeg: {e}")))
+            Err(tool_error(ffmpeg, &e))
         }
     }
 }
@@ -361,7 +380,8 @@ fn wait_pair() -> Result<(ExitStatus, ExitStatus)> {
     Ok((wait_child(0)?, encoded))
 }
 
-fn probe_file(path: &Path, expected: Expected) -> Result<probe::Stream> {
+/// Decode the whole file with ffprobe and check it against `expected`.
+pub fn verify_file(path: &Path, expected: Expected) -> Result<probe::Stream> {
     let output = Command::new("ffprobe")
         .args([
             "-v",
@@ -374,12 +394,15 @@ fn probe_file(path: &Path, expected: Expected) -> Result<probe::Stream> {
         ])
         .arg(path)
         .output()
-        .map_err(|e| Error::new(format!("Cannot run ffprobe: {e}")))?;
+        .map_err(|e| tool_error("ffprobe", &e))?;
     if !output.status.success() {
-        return Err(Error::new(format!(
-            "ffprobe could not read the export: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+        return Err(Error::coded(
+            Code::VerifyFailed,
+            format!(
+                "ffprobe could not read the export: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
     }
     probe::verify(
         &probe::parse(&String::from_utf8_lossy(&output.stdout))?,
@@ -389,13 +412,17 @@ fn probe_file(path: &Path, expected: Expected) -> Result<probe::Stream> {
 
 fn link_new(staged: &Path, destination: &Path) -> Result<()> {
     fs::hard_link(staged, destination).map_err(|e| match e.kind() {
-        ErrorKind::AlreadyExists => {
-            Error::new(format!("Refusing to overwrite {}", destination.display()))
-        }
-        _ if lacks_hard_links(&e) => Error::from(e).context(&format!(
-            "Cannot write {} (the destination folder must support hard links; use an APFS or HFS+ volume)",
-            destination.display()
-        )),
+        ErrorKind::AlreadyExists => Error::coded(
+            Code::OutputExists,
+            format!("Refusing to overwrite {}", destination.display()),
+        ),
+        _ if lacks_hard_links(&e) => Error::coded(
+            Code::HardLinksUnsupported,
+            format!(
+                "Cannot write {} (the destination folder must support hard links; use an APFS or HFS+ volume): {e}",
+                destination.display()
+            ),
+        ),
         _ => Error::from(e).context(&format!("Cannot write {}", destination.display())),
     })
 }
@@ -409,38 +436,70 @@ fn lacks_hard_links(error: &std::io::Error) -> bool {
     )
 }
 
+/// A finished export: where it landed and what was recorded about it.
+pub struct Rendered {
+    pub destination: PathBuf,
+    pub sidecar: Sidecar,
+}
+
+/// The first of `BASE.mp4`, `BASE-take2.mp4`, `BASE-take3.mp4`, ... for which
+/// neither the MP4 nor its sidecar exists, so a repeated render keeps every
+/// earlier take.
+pub fn free_take(base: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let stem = base.with_extension("");
+    let name = |take: u32| -> PathBuf {
+        let mut text = stem.clone().into_os_string();
+        if take == 1 {
+            text.push(".mp4");
+        } else {
+            text.push(format!("-take{take}.mp4"));
+        }
+        PathBuf::from(text)
+    };
+    (1..)
+        .map(name)
+        .find(|mp4| !taken(mp4) && !taken(&sidecar_path(mp4)))
+        .expect("an unbounded range has a free take")
+}
+
 /// The `render` command: resolve the selection against the helper's film,
-/// export it, and print the summary. The helper is a parameter so tests can
-/// run this whole path with a stand-in renderer; the shipped binary always
-/// passes the native one.
+/// export it, and return what was written. The helper is a parameter so tests
+/// can run this whole path with a stand-in renderer; the shipped binary always
+/// passes the native one. Without `out`, the name is the next free take.
 pub fn render_command(
     helper: &Helper,
+    name: &str,
     selection: Selection,
     pass: Pass,
     out: Option<PathBuf>,
-) -> Result<()> {
+) -> Result<Rendered> {
     install_signal_cleanup()?;
     let film = helper::film(helper)?;
     let resolved = film.resolve(selection)?;
     let destination = out.unwrap_or_else(|| {
-        PathBuf::from(format!(
-            "renders/{0}/{0}-{1}{2}.mp4",
-            helper::FILM,
-            pass.name(),
-            film.suffix(&resolved)
-        ))
+        free_take(
+            &PathBuf::from(format!(
+                "renders/{name}/{name}-{}{}.mp4",
+                pass.name(),
+                film.suffix(&resolved)
+            )),
+            occupied,
+        )
     });
     let sidecar = export(
         helper,
         &Request {
+            name,
             film: &film,
             resolved,
             pass,
             destination: &destination,
         },
     )?;
-    println!("{}", sidecar.summary(&destination));
-    Ok(())
+    Ok(Rendered {
+        destination,
+        sidecar,
+    })
 }
 
 pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
@@ -453,14 +512,17 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
         .as_deref()
         != Some("mp4")
     {
-        return Err(Error::new("Output must be an MP4"));
+        return Err(
+            Error::coded(Code::UnexpectedArgument, "Output must be an MP4")
+                .hint("End the --out file name with .mp4."),
+        );
     }
     for path in [destination, json_path.as_path()] {
         if occupied(path) {
-            return Err(Error::new(format!(
-                "Refusing to overwrite {}",
-                path.display()
-            )));
+            return Err(Error::coded(
+                Code::OutputExists,
+                format!("Refusing to overwrite {}", path.display()),
+            ));
         }
     }
     let folder = destination
@@ -483,18 +545,29 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     // renderer fails as a consequence, whereas a renderer that fails alone
     // just ends the encoder's input cleanly.
     if !encoded.success() {
-        return Err(Error::new(format!(
-            "Encoder failed ({encoded}). {}",
-            tail(&stage.0.join("ffmpeg.log"))
-        )));
+        return Err(Error::coded(
+            Code::EncoderFailed,
+            format!(
+                "Encoder failed ({encoded}). {}",
+                tail(&stage.0.join("ffmpeg.log"))
+            ),
+        ));
     }
     if !rendered.success() {
-        return Err(Error::new(format!(
-            "Renderer failed ({rendered}). {renderer_log}"
-        )));
+        // A renderer of this crate ends its log with its own error as JSON,
+        // which keeps the code, frame and shot across the process boundary.
+        let reported = fs::read_to_string(stage.0.join("renderer.log"))
+            .ok()
+            .and_then(|log| log.lines().rev().find_map(Error::from_json));
+        return Err(reported.unwrap_or_else(|| {
+            Error::coded(
+                Code::RenderFailed,
+                format!("Renderer failed ({rendered}). {renderer_log}"),
+            )
+        }));
     }
 
-    let video = probe_file(
+    let video = verify_file(
         &staged_mp4,
         Expected {
             width: WIDTH,
@@ -522,7 +595,7 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
             .unwrap_or_default()
             .to_string(),
         film: FilmInfo {
-            name: crate::helper::FILM,
+            name: request.name.to_string(),
             fps: film.fps,
             frames: film.total_frames(),
             shots: film
@@ -823,11 +896,38 @@ mod tests {
 
     fn request<'a>(film: &'a Film, out: &'a Path) -> Request<'a> {
         Request {
+            name: "starter",
             film,
             resolved: film.resolve(Selection::default()).unwrap(),
             pass: Pass::Guide,
             destination: out,
         }
+    }
+
+    // Intent: a repeated default render keeps every earlier take: the first
+    // name is plain, then -take2, -take3, and a lone sidecar still counts as
+    // taken.
+    #[test]
+    fn the_next_free_take_skips_every_taken_name() {
+        let base = Path::new("renders/starter/starter-guide.mp4");
+        let taken = |names: &'static [&'static str]| {
+            move |path: &Path| names.iter().any(|name| path == Path::new(name))
+        };
+        assert_eq!(free_take(base, taken(&[])), base);
+        assert_eq!(
+            free_take(base, taken(&["renders/starter/starter-guide.mp4"])),
+            Path::new("renders/starter/starter-guide-take2.mp4")
+        );
+        assert_eq!(
+            free_take(
+                base,
+                taken(&[
+                    "renders/starter/starter-guide.json",
+                    "renders/starter/starter-guide-take2.mp4",
+                ])
+            ),
+            Path::new("renders/starter/starter-guide-take3.mp4")
+        );
     }
 
     // Intent: no failure between spawning the renderer and the encoder may
@@ -880,7 +980,13 @@ mod tests {
             "motion-guide-no-such-encoder",
         )
         .unwrap_err();
-        assert!(error.to_string().contains("Cannot run ffmpeg"), "{error}");
+        assert_eq!(error.code(), Code::FfmpegMissing);
+        assert!(
+            error
+                .to_string()
+                .contains("motion-guide-no-such-encoder was not found on PATH"),
+            "{error}"
+        );
         assert!(nothing_registered());
         // A renderer that was not killed would write its marker after a second.
         std::thread::sleep(Duration::from_millis(1500));

@@ -122,10 +122,11 @@ fn invalid_selections_fail_before_anything_is_written() {
         let output = render(&helper, &dir.path("out/x.mp4"), args);
         assert!(!output.status.success(), "accepted {args:?}");
         assert!(
-            stderr(&output).starts_with("error:"),
+            stderr(&output).starts_with("error[usage.bad-range]:"),
             "{args:?}: {}",
             stderr(&output)
         );
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(!dir.path("out").exists(), "created output for {args:?}");
     }
 }

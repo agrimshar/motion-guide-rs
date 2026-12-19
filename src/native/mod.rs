@@ -1,16 +1,19 @@
-//! Native Starter rendering: scene in Rust, drawn by wgpu on Metal with WGSL.
+//! Native rendering: scenes in Rust, drawn by wgpu on Metal with WGSL.
 //! It speaks the helper protocol the exporter launches:
-//! no arguments print the shot table; `FIRST COUNT PASS CLEAN` writes that
-//! many packed RGB24 frames to stdout. Only the guide pass exists natively.
+//! `native-frames FILM` prints the shot table; `native-frames FILM FIRST COUNT
+//! PASS CLEAN` writes that many packed RGB24 frames to stdout. Only the guide
+//! pass exists natively.
 
+pub mod films;
 pub mod gpu;
 pub mod scene;
 pub mod starter;
 
 use crate::{
-    error::{Error, Result},
+    error::{Code, Error, Result, SceneSpot},
     timing::Film,
 };
+use films::FilmDef;
 use scene::Scene;
 use std::{
     collections::VecDeque,
@@ -20,13 +23,9 @@ use std::{
 /// Subcommand the exporter launches; not for people.
 pub const COMMAND: &str = "native-frames";
 
-pub fn film() -> Film {
-    Film::parse(&starter::table()).expect("the Starter table is valid")
-}
-
 /// The scene of one global frame.
-pub fn sample(film: &Film, frame: u32) -> Result<Scene> {
-    sample_with(film, frame, false, starter::stage)
+pub fn sample(def: &FilmDef, film: &Film, frame: u32) -> Result<Scene> {
+    sample_with(film, frame, false, def.stage)
 }
 
 /// Sample a film stage with upstream's empty-scene and per-beat shadow switches.
@@ -48,9 +47,10 @@ pub fn sample_with(
     Ok(scene)
 }
 
-/// Render `count` frames from `first` to `out`, with a few in flight.
-pub fn render(first: u32, count: u32, out: &mut impl Write) -> Result<()> {
-    let film = film();
+/// Render `count` frames from `first` to `out`, with a few in flight. A scene
+/// that cannot be drawn is reported with its frame and shot.
+pub fn render(def: &FilmDef, first: u32, count: u32, out: &mut impl Write) -> Result<()> {
+    let film = def.film()?;
     let mut renderer = gpu::Renderer::new()?;
     eprintln!("Hardware adapter: {}", renderer.adapter);
     let mut pending = VecDeque::new();
@@ -60,7 +60,17 @@ pub fn render(first: u32, count: u32, out: &mut impl Write) -> Result<()> {
             renderer.write(slot, out)?;
         }
         let slot = i as usize % gpu::RING_SIZE;
-        renderer.submit(&sample(&film, first + i)?, slot)?;
+        let frame = first + i;
+        let scene = sample(def, &film, frame)?;
+        if let Err(reason) = scene.camera_uniform() {
+            let shot = film.beat(frame).map_or(0, |beat| beat.shot);
+            return Err(Error::coded(
+                Code::InvalidCamera,
+                format!("{} frame {frame}, shot {shot}: {reason}", def.name),
+            )
+            .at(SceneSpot { frame, shot }));
+        }
+        renderer.submit(&scene, slot)?;
         pending.push_back(slot);
     }
     for slot in pending {
@@ -70,15 +80,22 @@ pub fn render(first: u32, count: u32, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// Entry point of `motion-guide native-frames [FIRST COUNT PASS CLEAN]`.
+/// Entry point of `motion-guide native-frames FILM [FIRST COUNT PASS CLEAN]`.
 pub fn run(args: &[String]) -> Result<()> {
-    let film = film();
-    if args.is_empty() {
-        print!("{}", starter::table());
+    let Some((name, rest)) = args.split_first() else {
+        return Err(Error::new("native-frames takes a film name"));
+    };
+    let def = films::find(name)
+        .ok_or_else(|| Error::coded(Code::FilmUnknown, format!("No film is named {name}")))?;
+    if rest.is_empty() {
+        print!("{}", def.table());
         return Ok(());
     }
-    let [first, count, pass, clean] = args else {
-        return Err(Error::new("native-frames takes FIRST COUNT PASS CLEAN"));
+    let film = def.film()?;
+    let [first, count, pass, clean] = rest else {
+        return Err(Error::new(
+            "native-frames takes FILM FIRST COUNT PASS CLEAN",
+        ));
     };
     let number = |text: &String| {
         text.parse::<u32>()
@@ -86,15 +103,16 @@ pub fn run(args: &[String]) -> Result<()> {
     };
     let (first, count) = (number(first)?, number(count)?);
     if (number(pass)?, number(clean)?) != (0, 0) {
-        return Err(Error::new(
+        return Err(Error::coded(
+            Code::PassUnavailable,
             "Only the guide pass is drawn so far; the clean, wire, depth and ids passes are not available yet",
         ));
     }
     let total = film.total_frames();
     if first >= total || count < 1 || count > total - first {
-        return Err(Error::new("Check frame range and pass"));
+        return Err(Error::coded(Code::BadRange, "Check frame range and pass"));
     }
-    render(first, count, &mut io::stdout().lock())
+    render(&def, first, count, &mut io::stdout().lock())
 }
 
 #[cfg(test)]
@@ -102,13 +120,21 @@ mod tests {
     use super::*;
     use scene::LEAD;
 
+    fn film() -> Film {
+        films::starter().film().unwrap()
+    }
+
+    fn sample(film: &Film, frame: u32) -> Result<Scene> {
+        super::sample(&films::starter(), film, frame)
+    }
+
     // Intent: the native Starter keeps upstream's action: two 48-frame shots
     // at 24 fps, a 34 mm Wide lens then a 41 mm Track lens at frame 48.
     #[test]
     fn the_native_table_is_the_starter_table() {
         let film = film();
         assert_eq!((film.fps, film.total_frames()), (24, 96));
-        assert_eq!(starter::table(), "24\n48\tWide\n48\tTrack\n");
+        assert_eq!(films::starter().table(), "24\n48\tWide\n48\tTrack\n");
     }
 
     // Intent: upstream tests raw sun height before normalizing lighting, for each beat switch.

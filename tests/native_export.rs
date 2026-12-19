@@ -124,7 +124,8 @@ fn unavailable_metal_is_diagnosed_without_files() {
         .unwrap();
     assert!(!output.status.success());
     let text = stderr(&output);
-    assert!(text.contains("Renderer failed"), "{text}");
+    assert!(text.contains("error[setup.metal-unavailable]"), "{text}");
+    assert_eq!(output.status.code(), Some(3));
     assert!(
         text.contains("Metal unavailable: no Metal adapter"),
         "{text}"

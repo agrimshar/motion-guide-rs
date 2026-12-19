@@ -77,9 +77,10 @@ fn info_lists_the_starter_shots() {
     assert_eq!(
         lines,
         [
-            "starter 24 fps",
+            "starter 24 fps, 96 frames, 4.000 s",
             "01      0    48 frames   Wide",
-            "02     48    48 frames   Track"
+            "02     48    48 frames   Track",
+            "cuts at frames 48"
         ]
     );
 }
@@ -92,14 +93,17 @@ fn doctor() -> String {
 }
 
 #[test]
-fn doctor_needs_only_the_encoder_tools_and_metal() {
+fn doctor_needs_only_the_encoder_tools_a_test_encode_and_metal() {
     require_ffmpeg();
     let text = doctor();
     let names: Vec<_> = text
         .lines()
         .map(|l| l.split(':').next().unwrap().to_string())
         .collect();
-    assert_eq!(names, ["ok    ffmpeg", "ok    ffprobe", "ok    Metal"]);
+    assert_eq!(
+        names,
+        ["ok    ffmpeg", "ok    ffprobe", "ok    encode", "ok    Metal"]
+    );
 }
 
 /// A PATH folder holding only FFmpeg and ffprobe, as links to the ones found now.

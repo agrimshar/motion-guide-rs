@@ -1,22 +1,14 @@
-//! The Starter film in code: a ball crosses a row of posts while a wide lens
-//! and then a tracking lens watch the same action. This is the Rust twin of
-//! upstream's `films/starter/film.cpp`; edit `stage` to make a film of your own.
+//! The Starter film: a ball crosses a row of posts while a wide lens and then a
+//! tracking lens watch the same action. It is the Rust twin of upstream's
+//! `films/starter/film.cpp`, held in place by the parity gate. `motion-guide
+//! new` copies this file as the template for a film of your own.
 
-use super::scene::{GROUND, LEAD, SET, Scene, WORLD, mix, rz, v};
+use crate::native::scene::{GROUND, LEAD, SET, Scene, WORLD, mix, rz, v};
 use crate::timing::Beat;
 
 pub const FPS: u32 = 24;
 /// Shot names and lengths in frames, in order.
 pub const SHOTS: [(&str, u32); 2] = [("Wide", 48), ("Track", 48)];
-
-/// The shot table exactly as the C++ helper prints it with no arguments.
-pub fn table() -> String {
-    let mut text = format!("{FPS}\n");
-    for (name, frames) in SHOTS {
-        text += &format!("{frames}\t{name}\n");
-    }
-    text
-}
 
 pub fn stage(scene: &mut Scene, beat: &mut Beat) {
     let x = -4.8 + 2.4 * beat.seconds; // 2.4 metres per second

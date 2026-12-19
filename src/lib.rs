@@ -1,3 +1,4 @@
+pub mod app;
 pub mod cli;
 pub mod doctor;
 pub mod error;
@@ -6,5 +7,7 @@ pub mod hash;
 pub mod helper;
 pub mod native;
 pub mod probe;
+pub mod project;
+pub mod stills;
 pub mod timing;
 pub mod upstream;

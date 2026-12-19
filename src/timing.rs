@@ -3,7 +3,7 @@
 //! as in the upstream film; Rust owns which frames are requested and how they
 //! are described.
 
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shot {
@@ -130,17 +130,23 @@ impl Film {
         let total = i64::from(self.total_frames());
         if let Some(shot) = selection.shot {
             if selection.start.is_some() || selection.frames.is_some() {
-                return Err(Error::new("Choose --shot or a frame range, not both"));
+                return Err(Error::coded(
+                    Code::BadRange,
+                    "Choose --shot or a frame range, not both",
+                ));
             }
             let chosen = usize::try_from(shot)
                 .ok()
                 .and_then(|number| number.checked_sub(1))
                 .and_then(|index| self.shots.get(index))
                 .ok_or_else(|| {
-                    Error::new(format!(
-                        "Shot {shot} is outside the film, which has {} shots",
-                        self.shots.len()
-                    ))
+                    Error::coded(
+                        Code::BadRange,
+                        format!(
+                            "Shot {shot} is outside the film, which has {} shots",
+                            self.shots.len()
+                        ),
+                    )
                 })?;
             return Ok(Resolved {
                 range: FrameRange {
@@ -158,9 +164,12 @@ impl Film {
             0
         });
         if !(0..total).contains(&start) || count < 1 || count > total - start {
-            return Err(Error::new(format!(
-                "Frame range start {start}, count {count} is outside the film's {total} frames"
-            )));
+            return Err(Error::coded(
+                Code::BadRange,
+                format!(
+                    "Frame range start {start}, count {count} is outside the film's {total} frames"
+                ),
+            ));
         }
         Ok(Resolved {
             range: FrameRange {

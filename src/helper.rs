@@ -4,7 +4,7 @@
 //! exporter can stop it and read its log.
 
 use crate::{
-    error::{Error, Result},
+    error::{Code, Error, Result},
     hash::sha256_file,
     timing::Film,
 };
@@ -18,7 +18,6 @@ use std::{
 
 /// The wgpu release pinned in Cargo.toml, recorded in each native export.
 const WGPU_VERSION: &str = "31.0.1";
-pub const FILM: &str = "starter";
 pub const WIDTH: u32 = 1920;
 pub const HEIGHT: u32 = 1080;
 pub const FRAME_BYTES: usize = (WIDTH * HEIGHT * 3) as usize;
@@ -63,9 +62,10 @@ impl FromStr for Pass {
             .into_iter()
             .find(|pass| pass.name() == text)
             .ok_or_else(|| {
-                Error::new(format!(
-                    "Unknown pass {text}. Use guide, clean, wire, depth or ids"
-                ))
+                Error::coded(
+                    Code::BadPass,
+                    format!("Unknown pass {text}. Use guide, clean, wire, depth or ids"),
+                )
             })
     }
 }
@@ -96,8 +96,8 @@ pub fn prebuilt(exe: &Path) -> Result<Helper> {
     })
 }
 
-/// This very executable, run as the native renderer.
-pub fn native() -> Result<Helper> {
+/// This very executable, run as the native renderer of the film `name`.
+pub fn native(name: &str) -> Result<Helper> {
     let exe = std::env::current_exe()
         .and_then(|exe| exe.canonicalize())
         .map_err(|e| Error::new(format!("Cannot find the motion-guide executable: {e}")))?;
@@ -109,7 +109,7 @@ pub fn native() -> Result<Helper> {
             "shader_sha256": crate::hash::hex(&Sha256::digest(crate::native::gpu::SHADER)),
             "wgpu": WGPU_VERSION,
         }),
-        prefix: vec![crate::native::COMMAND.to_string()],
+        prefix: vec![crate::native::COMMAND.to_string(), name.to_string()],
         exe,
     })
 }

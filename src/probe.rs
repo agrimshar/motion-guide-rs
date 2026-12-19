@@ -1,6 +1,6 @@
 //! Reading and judging ffprobe's description of an exported MP4.
 
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 use serde::{Deserialize, Serialize};
 
 /// ffprobe prints most numbers as strings; they are kept as printed so the
@@ -78,9 +78,10 @@ fn lasts_exactly(stream: &Stream, expected: Expected) -> bool {
 pub fn verify(streams: &[Stream], expected: Expected) -> Result<Stream> {
     let [stream] = streams else {
         let kinds: Vec<_> = streams.iter().map(|s| s.codec_type.as_str()).collect();
-        return Err(Error::new(format!(
-            "Expected one video stream, found {kinds:?}"
-        )));
+        return Err(Error::coded(
+            Code::VerifyFailed,
+            format!("Expected one video stream, found {kinds:?}"),
+        ));
     };
     let rate = format!("{}/1", expected.fps);
     let mut problems = Vec::new();
@@ -124,21 +125,36 @@ pub fn verify(streams: &[Stream], expected: Expected) -> Result<Stream> {
             stream.duration, stream.duration_ts, stream.time_base
         ),
     );
+    let only_structure_ok = problems.is_empty();
+    let mut colour = Vec::new();
     for (label, value) in [
         ("color space", &stream.color_space),
         ("color primaries", &stream.color_primaries),
         ("color transfer", &stream.color_transfer),
     ] {
-        require(value == "bt709", format!("{label} {value}"));
+        if value != "bt709" {
+            colour.push(format!(
+                "{label} {}",
+                if value.is_empty() { "missing" } else { value }
+            ));
+        }
     }
+    problems.extend(colour.iter().cloned());
     if problems.is_empty() {
-        Ok(stream.clone())
-    } else {
-        Err(Error::new(format!(
-            "Exported file does not match the request: {}",
-            problems.join(", ")
-        )))
+        return Ok(stream.clone());
     }
+    let message = format!(
+        "Exported file does not match the request: {}",
+        problems.join(", ")
+    );
+    // Colour tags alone point at the FFmpeg build, not at the film or the
+    // renderer, so they get their own code and next step.
+    let code = if only_structure_ok {
+        Code::FfmpegColourUntagged
+    } else {
+        Code::VerifyFailed
+    };
+    Err(Error::coded(code, message))
 }
 
 #[cfg(test)]
