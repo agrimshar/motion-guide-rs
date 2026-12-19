@@ -61,7 +61,7 @@ Every failure prints `error[CODE]: what happened` and `next: what to do`, and th
 | `setup.ffmpeg-colour-untagged` | Your FFmpeg did not tag BT.709; [one build is known](#ffmpeg-91-omits-bt709-tags) | Use another FFmpeg build and run `cargo run --release -- doctor` |
 | `setup.metal-unavailable` | No Metal device drew a frame: a virtual machine, a remote session or a Mac without a GPU | Run in a desktop session on an Apple Silicon Mac |
 | `setup.project-not-found` | `new` ran outside the project folder (`list` and `info` work anywhere, and show only built-in films there) | `cd` into the folder that holds `Cargo.toml` |
-| `setup.film-unknown` | No film has that name; the message names the nearest one | `motion-guide list` |
+| `setup.film-unknown` | No film has that name; the message names the nearest one | `cargo run --release -- list` |
 | `setup.film-not-built` | `films/NAME.rs` exists but this build was made before it | Run `cargo build --release`, then the command again |
 | `render.hard-links-unsupported` | The destination is on a volume without hard links, such as exFAT | Write to an APFS volume |
 | `render.verify-failed` | The MP4 did not match the request | Nothing is kept. Run `cargo run --release -- doctor`, then render again |

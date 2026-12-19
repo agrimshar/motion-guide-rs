@@ -159,7 +159,10 @@ FILE.json must sit beside it. Default DIR is FILE-stills, taking the next free
 -takeN; an existing --out folder is refused.
 ";
 
-pub const ERRORS_HELP_HEADING: &str = "Every error code, with its exit status and next step:\n\n";
+pub const ERRORS_HELP_HEADING: &str = "Every error code, with its exit status and next step.\n\
+A command in a `next:` line is written `motion-guide COMMAND`. Run it as\n\
+`cargo run --release -- COMMAND`, or as `target/release/motion-guide COMMAND`\n\
+after `cargo build --release`.\n\n";
 
 pub const HELP_TOPIC_LINE: &str = "Run `motion-guide help` to list the commands.";
 

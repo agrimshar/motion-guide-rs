@@ -150,11 +150,14 @@ With `--json`, a failure prints this on **stderr** and nothing on stdout, except
 
 ## Error codes
 
-Every failure has one code. The table is what `motion-guide help errors` prints; a test keeps them equal.
+Every failure has one code. Commands in its `next:` line are written `motion-guide COMMAND`; run them with your launcher, as above. The table is what `motion-guide help errors` prints; a test keeps them equal.
 
 <!-- help:errors -->
 ```text
-Every error code, with its exit status and next step:
+Every error code, with its exit status and next step.
+A command in a `next:` line is written `motion-guide COMMAND`. Run it as
+`cargo run --release -- COMMAND`, or as `target/release/motion-guide COMMAND`
+after `cargo build --release`.
 
 Exit status by class: usage 2, setup 3, scene 4, render 5, refused 6.
 

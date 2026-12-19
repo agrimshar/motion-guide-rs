@@ -34,7 +34,7 @@ Every failure exits non-zero, prints a stable code and a next step, and with `--
 | 5 | render | Rendering, encoding or verification failed. Nothing was kept. Run `doctor`, then retry |
 | 6 | refused | The request was declined to protect a file, or asks for a pass not drawn yet. Pick another name or drop the option |
 
-`motion-guide help errors` prints the whole table.
+`target/release/motion-guide help errors` prints the whole table. Commands in a `next:` hint are written `motion-guide COMMAND`; run them as `target/release/motion-guide COMMAND`.
 
 ## Rules that save retries
 

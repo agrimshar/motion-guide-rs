@@ -9,8 +9,8 @@ use std::{
     sync::Mutex,
 };
 
-/// Cargo builds into one shared folder, so building and picking up the
-/// binary happens one copy at a time.
+/// Protects preparing and cloning the shared seed target folder; each copy
+/// builds and runs in its own cloned target afterwards.
 static BUILD: Mutex<()> = Mutex::new(());
 
 /// Copy every file the checkout tracks, or has added and not ignored, except
