@@ -268,7 +268,7 @@ pub fn write(mp4: &Path, folder: Option<PathBuf>) -> Result<Written> {
         let from = stage.path().join(format!("{:04}.png", index + 1));
         let to = stage.path().join(&still.name);
         fs::copy(&from, &to)?;
-        written.push((still, folder.join(&to.file_name().expect("a file name"))));
+        written.push((still, folder.join(to.file_name().expect("a file name"))));
     }
     for index in 0..wanted.len() {
         fs::remove_file(stage.path().join(format!("{:04}.png", index + 1)))?;
