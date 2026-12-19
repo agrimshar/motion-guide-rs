@@ -16,8 +16,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install FFmpeg
-        run: brew install ffmpeg
+      - name: Install verified FFmpeg 6.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/ffmpeg/bin"
+          mkdir -p "$tools"
+          curl -fsSL 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1685470494_6.0/ffmpeg.zip' -o "$RUNNER_TEMP/ffmpeg.zip"
+          curl -fsSL 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1685470494_6.0/ffprobe.zip' -o "$RUNNER_TEMP/ffprobe.zip"
+          unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$tools"
+          unzip -q "$RUNNER_TEMP/ffprobe.zip" -d "$tools"
+          cd "$tools"
+          {
+            echo '6046b6a9f338a5d4f1152e22e1f6e8bcaefe1a1743e26ac5ceb7d95fb6403dc0  ffmpeg'
+            echo 'c95a6c179c80a87f2fffd17e10f0fc707826346623fd311e023dac9194f6868c  ffprobe'
+          } | shasum -a 256 --check
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Install Rust
         run: rustup update
