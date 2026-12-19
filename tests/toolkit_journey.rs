@@ -119,8 +119,7 @@ fn downscale(frame: &[u8]) -> Vec<u8> {
     result.stdout
 }
 
-#[test]
-fn toolkit_matches_the_pinned_upstream_metal_capture() {
+fn reference_frames() -> Vec<Vec<u8>> {
     common::require_ffmpeg();
     let reference = Command::new("ffmpeg")
         .args([
@@ -141,25 +140,34 @@ fn toolkit_matches_the_pinned_upstream_metal_capture() {
         .unwrap();
     assert!(reference.status.success());
     assert_eq!(reference.stdout.len(), 3 * 192 * 108 * 3);
+    (0..3)
+        .map(|frame| {
+            let mut image = Vec::new();
+            for row in 0..108 {
+                let start = (row * 3 * 192 + frame * 192) * 3;
+                image.extend_from_slice(&reference.stdout[start..start + 192 * 3]);
+            }
+            image
+        })
+        .collect()
+}
+
+#[test]
+fn toolkit_matches_the_pinned_upstream_metal_capture() {
+    let references = reference_frames();
     let mut renderer = Renderer::new().unwrap();
     let film = Film::parse("24\n3\tToolkit\n").unwrap();
     let mut shadowed = Vec::new();
     let mut rendered = Vec::new();
-    let mut references = Vec::new();
     for frame in 0..3 {
         let scene = sample_with(&film, frame, frame == 2, stage).unwrap();
         renderer.submit(&scene, 0).unwrap();
         let mut raw = Vec::new();
         renderer.write(0, &mut raw).unwrap();
         let actual = downscale(&raw);
-        let mut expected = Vec::new();
-        for row in 0..108 {
-            let start = (row * 3 * 192 + frame as usize * 192) * 3;
-            expected.extend_from_slice(&reference.stdout[start..start + 192 * 3]);
-        }
         let difference = assert_matches_reference(
             std::slice::from_ref(&actual),
-            std::slice::from_ref(&expected),
+            std::slice::from_ref(&references[frame as usize]),
         );
         println!("toolkit frame {frame}: mean difference {difference:.3}/255");
         if frame == 0 {
@@ -173,7 +181,6 @@ fn toolkit_matches_the_pinned_upstream_metal_capture() {
             );
         }
         rendered.push(actual.clone());
-        references.push(expected);
         if frame < 2 {
             let (mut count, mut x, mut y) = (0usize, 0usize, 0usize);
             for (index, pixel) in actual.as_chunks::<3>().0.iter().enumerate() {
@@ -213,11 +220,12 @@ fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
     let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25);
     for (name, xs, ys) in regions {
         let indices: Vec<_> = ys
+            .clone()
             .flat_map(|y| xs.clone().map(move |x| y * 192 + x))
             .collect();
         let mask: Vec<_> = indices
             .into_iter()
-            .filter(|&i| differs(pixel(&references[0], i), pixel(&references[2], i)))
+            .filter(|&i| differs(pixel(&references[1], i), pixel(&references[2], i)))
             .collect();
         assert!(mask.len() > 40, "{name} reference mask is empty");
         let center = |points: &[usize]| {
@@ -231,39 +239,58 @@ fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
         };
         let expected_center = center(&mask);
         for (frame, image) in rendered.iter().enumerate().take(2) {
-            let retained: Vec<_> = mask
-                .iter()
-                .copied()
-                .filter(|&i| differs(pixel(image, i), pixel(&references[2], i)))
-                .collect();
+            // Searching the rendered frame prevents overlapping old pixels from hiding a shifted shape.
+            let mut best = (u64::MAX, 0isize, 0isize);
+            for dy in -8isize..=8 {
+                for dx in -12isize..=12 {
+                    let mut error = 0u64;
+                    let mut valid = true;
+                    for &i in &mask {
+                        let x = (i % 192) as isize + dx;
+                        let y = (i / 192) as isize + dy;
+                        if !(0..192).contains(&x) || !(0..108).contains(&y) {
+                            valid = false;
+                            break;
+                        }
+                        let shifted = y as usize * 192 + x as usize;
+                        error += pixel(image, shifted)
+                            .iter()
+                            .zip(pixel(&references[frame], i))
+                            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                            .sum::<u64>();
+                    }
+                    if valid && error < best.0 {
+                        best = (error, dx, dy);
+                    }
+                }
+            }
             assert!(
-                retained.len() * 2 >= mask.len(),
-                "frame {frame}: {name} missing from reference mask"
+                best.0 < mask.len() as u64 * 3 * 25,
+                "frame {frame}: {name} missing from search area"
             );
-            let (x, y) = center(&retained);
+            let (x, y) = (
+                expected_center.0 + best.1 as f64,
+                expected_center.1 + best.2 as f64,
+            );
             assert!(
-                (x - expected_center.0).abs() < 4.0 && (y - expected_center.1).abs() < 4.0,
+                best.1.abs() < 4 && best.2.abs() < 4,
                 "frame {frame}: {name} anchor {x:.1},{y:.1}, reference {:.1},{:.1}",
                 expected_center.0,
                 expected_center.1
             );
             println!(
-                "frame {frame}: {name} anchor {x:.1},{y:.1}, reference {:.1},{:.1}; {} of {} mask pixels",
-                expected_center.0,
-                expected_center.1,
-                retained.len(),
-                mask.len()
+                "frame {frame}: {name} anchor {x:.1},{y:.1}, reference {:.1},{:.1}; displacement {},{}",
+                expected_center.0, expected_center.1, best.1, best.2
             );
         }
-        let unexpected = mask
-            .iter()
-            .filter(|&&i| differs(pixel(&rendered[2], i), pixel(&references[2], i)))
-            .count();
-        assert!(
-            unexpected * 10 < mask.len(),
-            "empty scene retains {name}: {unexpected} pixels"
-        );
     }
+    let unexpected = (0..192 * 108)
+        .filter(|&i| differs(pixel(&rendered[2], i), pixel(&references[2], i)))
+        .count();
+    assert!(
+        unexpected <= 40,
+        "empty scene has unexpected foreground: {unexpected} pixels"
+    );
     for (name, x, y, color) in [
         ("set", 140, 30, [78, 93, 102]),
         ("backdrop", 40, 3, [88, 102, 116]),
@@ -273,6 +300,129 @@ fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
         assert!(
             !differs(pixel(&rendered[2], index), &color),
             "empty scene lost {name}"
+        );
+    }
+}
+
+// Intent: the approved four-pixel landmark bound rejects a displaced primitive.
+#[test]
+#[should_panic(expected = "triangle anchor")]
+fn displaced_triangle_control() {
+    let references = reference_frames();
+    let mut changed = references.clone();
+    for frame in 0..2 {
+        for y in 4..26 {
+            for x in 82..116 {
+                let i = y * 192 + x;
+                if pixel(&references[frame], i) != pixel(&references[2], i) {
+                    changed[frame][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i));
+                }
+            }
+        }
+        for y in 4..26 {
+            for x in 82..116 {
+                let i = y * 192 + x;
+                if pixel(&references[frame], i) != pixel(&references[2], i) {
+                    let destination = i + 8;
+                    changed[frame][destination * 3..destination * 3 + 3]
+                        .copy_from_slice(pixel(&references[frame], i));
+                }
+            }
+        }
+    }
+    assert_matches_reference(&changed, &references);
+    assert_primitive_landmarks(&changed, &references);
+}
+
+// Intent: the approved empty-scene switch rejects actors anywhere in the frame.
+#[test]
+#[should_panic(expected = "empty scene has unexpected foreground")]
+fn misplaced_empty_actor_control() {
+    let references = reference_frames();
+    let mut changed = references.clone();
+    for y in 4..26 {
+        for x in 82..116 {
+            let i = y * 192 + x;
+            let destination = i + 36;
+            changed[2][destination * 3..destination * 3 + 3]
+                .copy_from_slice(pixel(&references[0], i));
+        }
+    }
+    assert_matches_reference(&changed, &references);
+    assert_primitive_landmarks(&changed, &references);
+}
+
+// Intent: the approved four-pixel limit detects a five-pixel move of every shape.
+#[test]
+fn each_primitive_rejects_a_five_pixel_translation() {
+    let references = reference_frames();
+    let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25);
+    for (name, xs, ys, dx, dy) in [
+        ("box", 32..63, 34..68, 5, 0),
+        ("ball", 66..95, 36..68, 0, 5),
+        ("tube", 100..124, 35..68, -5, 0),
+        ("beam", 125..158, 35..68, 5, 0),
+        ("triangle", 82..116, 4..26, 5, 0),
+        ("quad", 10..175, 70..92, 5, 0),
+    ] {
+        let stencil: Vec<_> = ys
+            .flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                differs(
+                    pixel(&references[1], y * 192 + x),
+                    pixel(&references[2], y * 192 + x),
+                )
+            })
+            .collect();
+        let mut changed = references.clone();
+        for frame in 0..2 {
+            for &(x, y) in &stencil {
+                let i = y * 192 + x;
+                changed[frame][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i));
+            }
+            for &(x, y) in &stencil {
+                let i = y * 192 + x;
+                let target = (y as isize + dy) as usize * 192 + (x as isize + dx) as usize;
+                changed[frame][target * 3..target * 3 + 3]
+                    .copy_from_slice(pixel(&references[frame], i));
+            }
+        }
+        let error = std::panic::catch_unwind(|| assert_primitive_landmarks(&changed, &references))
+            .expect_err("translation must be rejected");
+        let message = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains(name),
+            "{name} translation failed for the wrong reason: {message}"
+        );
+    }
+}
+
+// Intent: the empty scene retains its background, not only the absence of actors.
+#[test]
+fn empty_background_displacements_are_rejected() {
+    let references = reference_frames();
+    for (name, xs, ys) in [("set", 145..180, 15..56), ("backdrop", 25..60, 0..12)] {
+        let mut changed = references.clone();
+        for y in ys {
+            for x in xs.clone() {
+                let i = y * 192 + x;
+                changed[2][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i + 5));
+            }
+        }
+        let error = std::panic::catch_unwind(|| assert_primitive_landmarks(&changed, &references))
+            .expect_err("background displacement must be rejected");
+        let message = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("empty scene has unexpected foreground"),
+            "{name} failed for the wrong reason: {message}"
         );
     }
 }
