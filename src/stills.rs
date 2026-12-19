@@ -422,6 +422,8 @@ mod tests {
 
     const STARTER: [(u32, u32, u32); 2] = [(1, 0, 48), (2, 48, 48)];
 
+    type Edit = Box<dyn Fn(&mut Value)>;
+
     /// A record as `render` writes it for Starter's frames 0 to 96, edited by
     /// `edit` before it is read.
     fn record(edit: impl FnOnce(&mut Value)) -> Record {
@@ -475,7 +477,7 @@ mod tests {
             })),
             None
         );
-        let edits: [(&str, Box<dyn Fn(&mut Value)>); 19] = [
+        let edits: [(&str, Edit); 19] = [
             (
                 "a gap",
                 Box::new(|v| v["film"]["shots"][1]["first"] = json!(49)),
