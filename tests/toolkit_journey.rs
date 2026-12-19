@@ -208,25 +208,80 @@ fn pixel(frame: &[u8], index: usize) -> &[u8] {
     &frame[index * 3..index * 3 + 3]
 }
 
+type FixtureRegion = (
+    &'static str,
+    std::ops::Range<usize>,
+    std::ops::Range<usize>,
+    isize,
+    isize,
+);
+
+const REGIONS: [FixtureRegion; 6] = [
+    ("box", 32..63, 34..68, 5, 0),
+    ("ball", 66..95, 36..68, 0, 5),
+    ("tube", 100..124, 35..68, -5, 0),
+    ("beam", 125..158, 35..68, 5, 0),
+    ("triangle", 82..116, 4..26, 5, 0),
+    ("quad", 10..175, 70..92, 5, 0),
+];
+
+fn differs(a: &[u8], b: &[u8]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25)
+}
+
+fn region(xs: std::ops::Range<usize>, ys: std::ops::Range<usize>) -> Vec<usize> {
+    ys.flat_map(|y| xs.clone().map(move |x| y * 192 + x))
+        .collect()
+}
+
+fn stencil(
+    references: &[Vec<u8>],
+    xs: std::ops::Range<usize>,
+    ys: std::ops::Range<usize>,
+) -> Vec<usize> {
+    region(xs, ys)
+        .into_iter()
+        .filter(|&i| differs(pixel(&references[1], i), pixel(&references[2], i)))
+        .collect()
+}
+
+fn shift_pixels(
+    image: &mut [u8],
+    source: &[u8],
+    empty: &[u8],
+    indices: &[usize],
+    dx: isize,
+    dy: isize,
+    erase: bool,
+) {
+    if erase {
+        for &i in indices {
+            image[i * 3..i * 3 + 3].copy_from_slice(pixel(empty, i));
+        }
+    }
+    for &i in indices {
+        let target = ((i / 192) as isize + dy) as usize * 192 + ((i % 192) as isize + dx) as usize;
+        image[target * 3..target * 3 + 3].copy_from_slice(pixel(source, i));
+    }
+}
+
+fn assert_rejected(rendered: &[Vec<u8>], references: &[Vec<u8>], expected: &str) {
+    let error = std::panic::catch_unwind(|| assert_primitive_landmarks(rendered, references))
+        .expect_err("altered reference must be rejected");
+    let message = error
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| error.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(
+        message.contains(expected),
+        "expected {expected}, got: {message}"
+    );
+}
+
 fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
-    let regions = [
-        ("box", 32..63, 34..68),
-        ("ball", 66..95, 36..68),
-        ("tube", 100..124, 35..68),
-        ("beam", 125..158, 35..68),
-        ("triangle", 82..116, 4..26),
-        ("quad", 10..175, 70..92),
-    ];
-    let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25);
-    for (name, xs, ys) in regions {
-        let indices: Vec<_> = ys
-            .clone()
-            .flat_map(|y| xs.clone().map(move |x| y * 192 + x))
-            .collect();
-        let mask: Vec<_> = indices
-            .into_iter()
-            .filter(|&i| differs(pixel(&references[1], i), pixel(&references[2], i)))
-            .collect();
+    for (name, xs, ys, _, _) in REGIONS {
+        let mask = stencil(references, xs, ys);
         assert!(mask.len() > 40, "{name} reference mask is empty");
         let center = |points: &[usize]| {
             let (x, y) = points
@@ -310,25 +365,21 @@ fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
 fn displaced_triangle_control() {
     let references = reference_frames();
     let mut changed = references.clone();
+    let (_, xs, ys, _, _) = REGIONS[4].clone();
     for frame in 0..2 {
-        for y in 4..26 {
-            for x in 82..116 {
-                let i = y * 192 + x;
-                if pixel(&references[frame], i) != pixel(&references[2], i) {
-                    changed[frame][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i));
-                }
-            }
-        }
-        for y in 4..26 {
-            for x in 82..116 {
-                let i = y * 192 + x;
-                if pixel(&references[frame], i) != pixel(&references[2], i) {
-                    let destination = i + 8;
-                    changed[frame][destination * 3..destination * 3 + 3]
-                        .copy_from_slice(pixel(&references[frame], i));
-                }
-            }
-        }
+        let indices: Vec<_> = region(xs.clone(), ys.clone())
+            .into_iter()
+            .filter(|&i| pixel(&references[frame], i) != pixel(&references[2], i))
+            .collect();
+        shift_pixels(
+            &mut changed[frame],
+            &references[frame],
+            &references[2],
+            &indices,
+            8,
+            0,
+            true,
+        );
     }
     assert_matches_reference(&changed, &references);
     assert_primitive_landmarks(&changed, &references);
@@ -336,68 +387,47 @@ fn displaced_triangle_control() {
 
 // Intent: the approved empty-scene switch rejects actors anywhere in the frame.
 #[test]
-#[should_panic(expected = "empty scene has unexpected foreground")]
 fn misplaced_empty_actor_control() {
     let references = reference_frames();
+    let (_, xs, ys, _, _) = REGIONS[4].clone();
+    let indices = region(xs, ys);
     let mut changed = references.clone();
-    for y in 4..26 {
-        for x in 82..116 {
-            let i = y * 192 + x;
-            let destination = i + 36;
-            changed[2][destination * 3..destination * 3 + 3]
-                .copy_from_slice(pixel(&references[0], i));
-        }
-    }
+    shift_pixels(
+        &mut changed[2],
+        &references[0],
+        &references[2],
+        &indices,
+        36,
+        0,
+        false,
+    );
     assert_matches_reference(&changed, &references);
-    assert_primitive_landmarks(&changed, &references);
+    assert_rejected(
+        &changed,
+        &references,
+        "empty scene has unexpected foreground",
+    );
 }
 
 // Intent: the approved four-pixel limit detects a five-pixel move of every shape.
 #[test]
 fn each_primitive_rejects_a_five_pixel_translation() {
     let references = reference_frames();
-    let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25);
-    for (name, xs, ys, dx, dy) in [
-        ("box", 32..63, 34..68, 5, 0),
-        ("ball", 66..95, 36..68, 0, 5),
-        ("tube", 100..124, 35..68, -5, 0),
-        ("beam", 125..158, 35..68, 5, 0),
-        ("triangle", 82..116, 4..26, 5, 0),
-        ("quad", 10..175, 70..92, 5, 0),
-    ] {
-        let stencil: Vec<_> = ys
-            .flat_map(|y| xs.clone().map(move |x| (x, y)))
-            .filter(|&(x, y)| {
-                differs(
-                    pixel(&references[1], y * 192 + x),
-                    pixel(&references[2], y * 192 + x),
-                )
-            })
-            .collect();
+    for (name, xs, ys, dx, dy) in REGIONS {
+        let indices = stencil(&references, xs, ys);
         let mut changed = references.clone();
         for frame in 0..2 {
-            for &(x, y) in &stencil {
-                let i = y * 192 + x;
-                changed[frame][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i));
-            }
-            for &(x, y) in &stencil {
-                let i = y * 192 + x;
-                let target = (y as isize + dy) as usize * 192 + (x as isize + dx) as usize;
-                changed[frame][target * 3..target * 3 + 3]
-                    .copy_from_slice(pixel(&references[frame], i));
-            }
+            shift_pixels(
+                &mut changed[frame],
+                &references[frame],
+                &references[2],
+                &indices,
+                dx,
+                dy,
+                true,
+            );
         }
-        let error = std::panic::catch_unwind(|| assert_primitive_landmarks(&changed, &references))
-            .expect_err("translation must be rejected");
-        let message = error
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| error.downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        assert!(
-            message.contains(name),
-            "{name} translation failed for the wrong reason: {message}"
-        );
+        assert_rejected(&changed, &references, name);
     }
 }
 
@@ -413,16 +443,11 @@ fn empty_background_displacements_are_rejected() {
                 changed[2][i * 3..i * 3 + 3].copy_from_slice(pixel(&references[2], i + 5));
             }
         }
-        let error = std::panic::catch_unwind(|| assert_primitive_landmarks(&changed, &references))
-            .expect_err("background displacement must be rejected");
-        let message = error
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| error.downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        assert!(
-            message.contains("empty scene has unexpected foreground"),
-            "{name} failed for the wrong reason: {message}"
+        println!("checking displaced {name}");
+        assert_rejected(
+            &changed,
+            &references,
+            "empty scene has unexpected foreground",
         );
     }
 }
