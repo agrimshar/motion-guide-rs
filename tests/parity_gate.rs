@@ -13,7 +13,7 @@ fn the_recorded_reference_satisfies_the_framing_anchors() {
     assert_framing(&reference());
 }
 
-// Intent: the gate must fail a renderer that is wrong: // another lens or the wrong moment is rejected.
+// Intent: the gate rejects frames from the wrong moment.
 #[test]
 #[should_panic(expected = "mean difference")]
 fn the_gate_rejects_frames_from_the_wrong_moment() {
@@ -35,9 +35,11 @@ fn the_reference_picture_matches_its_capture_record() {
         record.contains("M5 Max"),
         "the capture record names no device"
     );
-    let digest = common::sha256(&data.join("starter-guide-192x108.png"));
-    assert!(
-        record.contains(&format!("`{digest}`")),
-        "the picture's digest {digest} is not in the capture record"
-    );
+    for picture in ["starter-guide-192x108.png", "toolkit-guide-192x108.png"] {
+        let digest = common::sha256(&data.join(picture));
+        assert!(
+            record.contains(&format!("`{digest}`")),
+            "{picture}'s digest {digest} is not in the capture record"
+        );
+    }
 }

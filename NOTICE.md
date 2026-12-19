@@ -20,7 +20,8 @@ commit above, and a test checks them.
 
 `tests/data/starter-guide-192x108.png` holds 96 small pictures of Starter's
 guide pass, recorded from a build of upstream's renderer at that commit. They
-are test data; the project's README says how they were recorded.
+are test data; the project's README says how they were recorded. The toolkit
+reference picture in the same folder was likewise recorded from upstream.
 
 The renderer draws with the `wgpu` crate, pinned in `Cargo.toml`. FFmpeg and
 ffprobe are used as separate programs found on `PATH`. They are not bundled or

@@ -111,6 +111,34 @@ mod tests {
         assert_eq!(starter::table(), "24\n48\tWide\n48\tTrack\n");
     }
 
+    // Intent: upstream tests raw sun height before normalizing lighting, for each beat switch.
+    #[test]
+    fn raw_sun_height_and_beat_control_shadow_eligibility() {
+        let film = film();
+        for (sun, enabled, expected) in [
+            (scene::v(0.0, 0.00005, 0.0), true, 0.0),
+            (scene::v(0.0, 0.00005, 0.0), false, 0.0),
+            (scene::v(2.0, 0.00015, 0.0), true, 1.0),
+            (scene::v(2.0, 0.00015, 0.0), false, 0.0),
+            (scene::v(0.65, 0.83, 0.42), true, 1.0),
+            (scene::v(0.65, 0.83, 0.42), false, 0.0),
+        ] {
+            let sampled = sample_with(&film, 0, false, |scene, beat| {
+                scene.camera(scene::v(0.0, 1.0, 5.0), scene::v(0.0, 0.0, 0.0), 35.0);
+                scene.sun = sun;
+                beat.shadows = enabled;
+            })
+            .unwrap();
+            let camera = sampled.camera_uniform().unwrap();
+            assert_eq!(camera.sun[3], expected, "sun {sun:?}, shadows {enabled}");
+            let unit = sun.unit();
+            assert_eq!(
+                camera.sun[..3],
+                [unit.x as f32, unit.y as f32, unit.z as f32]
+            );
+        }
+    }
+
     #[test]
     fn the_cut_at_frame_48_changes_lens_and_camera_position() {
         let film = film();

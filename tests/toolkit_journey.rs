@@ -1,5 +1,8 @@
 //! Intent: the approved toolkit port matches a pinned upstream Metal capture.
 
+mod common;
+
+use common::parity::{assert_matches_reference, mean_abs_difference};
 use motion_guide::{
     native::{gpu::Renderer, sample_with, scene::*},
     timing::{Beat, Film},
@@ -118,6 +121,7 @@ fn downscale(frame: &[u8]) -> Vec<u8> {
 
 #[test]
 fn toolkit_matches_the_pinned_upstream_metal_capture() {
+    common::require_ffmpeg();
     let reference = Command::new("ffmpeg")
         .args([
             "-v",
@@ -140,6 +144,8 @@ fn toolkit_matches_the_pinned_upstream_metal_capture() {
     let mut renderer = Renderer::new().unwrap();
     let film = Film::parse("24\n3\tToolkit\n").unwrap();
     let mut shadowed = Vec::new();
+    let mut rendered = Vec::new();
+    let mut references = Vec::new();
     for frame in 0..3 {
         let scene = sample_with(&film, frame, frame == 2, stage).unwrap();
         renderer.submit(&scene, 0).unwrap();
@@ -151,29 +157,23 @@ fn toolkit_matches_the_pinned_upstream_metal_capture() {
             let start = (row * 3 * 192 + frame as usize * 192) * 3;
             expected.extend_from_slice(&reference.stdout[start..start + 192 * 3]);
         }
-        let difference = actual
-            .iter()
-            .zip(&expected)
-            .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
-            .sum::<f64>()
-            / actual.len() as f64;
+        let difference = assert_matches_reference(
+            std::slice::from_ref(&actual),
+            std::slice::from_ref(&expected),
+        );
         println!("toolkit frame {frame}: mean difference {difference:.3}/255");
-        assert!(difference < 2.0, "frame {frame}: {difference:.3}/255");
         if frame == 0 {
             shadowed = actual.clone();
         } else if frame == 1 {
-            let shadow_change = actual
-                .iter()
-                .zip(&shadowed)
-                .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
-                .sum::<f64>()
-                / actual.len() as f64;
+            let shadow_change = mean_abs_difference(&actual, &shadowed);
             println!("shadow switch difference {shadow_change:.3}/255");
             assert!(
                 shadow_change > 1.0,
                 "the shadows switch did not change the frame"
             );
         }
+        rendered.push(actual.clone());
+        references.push(expected);
         if frame < 2 {
             let (mut count, mut x, mut y) = (0usize, 0usize, 0usize);
             for (index, pixel) in actual.as_chunks::<3>().0.iter().enumerate() {
@@ -193,5 +193,86 @@ fn toolkit_matches_the_pinned_upstream_metal_capture() {
             println!("toolkit frame {frame}: ball anchor {x:.1},{y:.1}");
             assert!((x - 80.0).abs() < 4.0 && (y - 52.0).abs() < 4.0);
         }
+    }
+    assert_primitive_landmarks(&rendered, &references);
+}
+
+fn pixel(frame: &[u8], index: usize) -> &[u8] {
+    &frame[index * 3..index * 3 + 3]
+}
+
+fn assert_primitive_landmarks(rendered: &[Vec<u8>], references: &[Vec<u8>]) {
+    let regions = [
+        ("box", 32..63, 34..68),
+        ("ball", 66..95, 36..68),
+        ("tube", 100..124, 35..68),
+        ("beam", 125..158, 35..68),
+        ("triangle", 82..116, 4..26),
+        ("quad", 10..175, 70..92),
+    ];
+    let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 25);
+    for (name, xs, ys) in regions {
+        let indices: Vec<_> = ys
+            .flat_map(|y| xs.clone().map(move |x| y * 192 + x))
+            .collect();
+        let mask: Vec<_> = indices
+            .into_iter()
+            .filter(|&i| differs(pixel(&references[0], i), pixel(&references[2], i)))
+            .collect();
+        assert!(mask.len() > 40, "{name} reference mask is empty");
+        let center = |points: &[usize]| {
+            let (x, y) = points
+                .iter()
+                .fold((0usize, 0usize), |(x, y), i| (x + i % 192, y + i / 192));
+            (
+                x as f64 / points.len() as f64,
+                y as f64 / points.len() as f64,
+            )
+        };
+        let expected_center = center(&mask);
+        for (frame, image) in rendered.iter().enumerate().take(2) {
+            let retained: Vec<_> = mask
+                .iter()
+                .copied()
+                .filter(|&i| differs(pixel(image, i), pixel(&references[2], i)))
+                .collect();
+            assert!(
+                retained.len() * 2 >= mask.len(),
+                "frame {frame}: {name} missing from reference mask"
+            );
+            let (x, y) = center(&retained);
+            assert!(
+                (x - expected_center.0).abs() < 4.0 && (y - expected_center.1).abs() < 4.0,
+                "frame {frame}: {name} anchor {x:.1},{y:.1}, reference {:.1},{:.1}",
+                expected_center.0,
+                expected_center.1
+            );
+            println!(
+                "frame {frame}: {name} anchor {x:.1},{y:.1}, reference {:.1},{:.1}; {} of {} mask pixels",
+                expected_center.0,
+                expected_center.1,
+                retained.len(),
+                mask.len()
+            );
+        }
+        let unexpected = mask
+            .iter()
+            .filter(|&&i| differs(pixel(&rendered[2], i), pixel(&references[2], i)))
+            .count();
+        assert!(
+            unexpected * 10 < mask.len(),
+            "empty scene retains {name}: {unexpected} pixels"
+        );
+    }
+    for (name, x, y, color) in [
+        ("set", 140, 30, [78, 93, 102]),
+        ("backdrop", 40, 3, [88, 102, 116]),
+    ] {
+        let index = y * 192 + x;
+        assert_eq!(pixel(&references[2], index), color);
+        assert!(
+            !differs(pixel(&rendered[2], index), &color),
+            "empty scene lost {name}"
+        );
     }
 }

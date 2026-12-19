@@ -44,7 +44,7 @@ carry this record, and changing the picture without updating it fails that test.
 Three guide frames of the scene in `tests/toolkit_journey.rs`, tiled left to
 right: shadows on, shadows off, and an empty scene. They were captured from
 upstream commit `59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d` using its Metal
-renderer on an Apple Silicon Mac. The scratch film used the same camera,
+renderer on an Apple M5 Max. The scratch film used the same camera,
 geometry, groups and colors as the Rust test scene; its source SHA-256 was
 `fa26ddb558757e6a328cd53850793a599a7a156af2c1473520f3ba2c020fbc24`.
 The upstream executable SHA-256 was

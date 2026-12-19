@@ -229,7 +229,7 @@ pub struct Scene {
     /// A stage may omit its animated subjects for an empty scene.
     pub empty: bool,
     /// Copied from the sampled beat before the scene is rendered.
-    pub shadows: bool,
+    pub(crate) shadows: bool,
 }
 
 impl Default for Scene {
@@ -284,6 +284,7 @@ impl Scene {
         self.box_with(t, p, whd, color, IDENTITY, v(1.0, 1.0, 1.0), 0.0);
     }
 
+    /// Rotate a box, scale its upper corners by `top`, and shear their local z coordinate.
     #[allow(clippy::too_many_arguments)]
     pub fn box_with(&mut self, t: Frame, p: V, whd: V, color: u32, r: Basis, top: V, shear: f64) {
         let t = t.at(p, r);
@@ -309,6 +310,7 @@ impl Scene {
         }
     }
 
+    /// Join radii `r` and `s` at `a` and `b` with `n` sides; `flat` scales one cross-section axis.
     #[allow(clippy::too_many_arguments)]
     pub fn tube(&mut self, a: V, b: V, r: f64, s: f64, color: u32, n: usize, flat: f64) {
         let u = (b - a).unit();
@@ -330,6 +332,7 @@ impl Scene {
         }
     }
 
+    /// Draw a tube between frame-local points with endpoint radii `r` and `s`, `n` sides, and `flat` squash.
     #[allow(clippy::too_many_arguments)]
     pub fn beam(&mut self, f: Frame, a: V, b: V, r: f64, s: f64, color: u32, n: usize, flat: f64) {
         self.tube(f.apply(a), f.apply(b), r, s, color, n, flat);
@@ -414,7 +417,7 @@ impl Scene {
             vertical: f4(up, self.far_fog),
             sun: f4(
                 sun,
-                if self.shadows && sun.y > 0.0001 {
+                if self.shadows && self.sun.y > 0.0001 {
                     1.0
                 } else {
                     0.0
@@ -485,6 +488,15 @@ mod tests {
         );
         assert_eq!(scene.triangles.len(), 56);
         assert_eq!(scene.triangles[24].a, [3.0, 0.0, 1.0]);
+        let mut flattened = Scene::default();
+        flattened.tube(O, v(0.0, 2.0, 0.0), 2.0, 1.0, 0, 4, 0.5);
+        assert_eq!(flattened.triangles[0].a, [0.0, 0.0, 1.0]);
+        let w_corner = flattened.triangles[1].c;
+        assert!(
+            (w_corner[0] - 2.0).abs() < 1e-6
+                && w_corner[1].abs() < 1e-6
+                && w_corner[2].abs() < 1e-6
+        );
     }
 
     // Intent: approved scene helpers retain the pinned upstream formulas.
@@ -507,8 +519,17 @@ mod tests {
         );
         let x = rx(PI / 2.0).apply(v(0.0, 1.0, 0.0));
         let y = ry(PI / 2.0).apply(v(0.0, 0.0, 1.0));
-        assert!((x.z - 1.0).abs() < 1e-12 && x.y.abs() < 1e-12);
-        assert!((y.x - 1.0).abs() < 1e-12 && y.z.abs() < 1e-12);
+        let near = |a: V, b: V| {
+            (a.x - b.x).abs() < 1e-12 && (a.y - b.y).abs() < 1e-12 && (a.z - b.z).abs() < 1e-12
+        };
+        assert!(near(x, Z));
+        assert!(near(y, X));
+        let x_z = rx(PI / 2.0).apply(Z);
+        let y_x = ry(PI / 2.0).apply(X);
+        assert!(near(x_z, -Y));
+        assert!(near(y_x, -Z));
+        assert_eq!(rx(PI / 2.0).x, X);
+        assert_eq!(ry(PI / 2.0).y, Y);
         assert_eq!(
             [GROUND, SET, PROP, LEAD, SECOND, CROWD, FX, BACKDROP],
             [0, 1, 2, 4, 8, 9, 10, 11]

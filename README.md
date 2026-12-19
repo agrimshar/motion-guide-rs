@@ -93,6 +93,8 @@ downscaled frame against the 192 x 108 reference frames in `tests/data/`
 (recorded once from upstream's renderer; `tests/data/README.md` says how), and
 one silent 1080p BT.709 stream. `tests/upstream_docs.rs` checks the two kept
 upstream documents against upstream's published SHA-256 values.
+`tests/toolkit_journey.rs` compares native primitives and switches with a
+separate upstream-recorded toolkit reference.
 The tests need FFmpeg and a Metal Mac and fail, not skip, without them.
 
 Not here yet: Alpine, the clean, wire, depth and ids passes, Windows or Intel.
