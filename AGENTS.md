@@ -6,17 +6,21 @@ Instructions for coding agents working in or with this repository. People should
 
 ## Run it
 
-Always run commands from the repository root as `cargo run --release -- COMMAND`; that rebuilds when a film changed. Add `--json` and read stdout as one JSON object. The full reference, with every option and JSON field, is [docs/CLI.md](docs/CLI.md).
+Build once with `cargo build --release`, and build again after every `new` or edit of a film. Then run commands from the repository root as `target/release/motion-guide COMMAND`. Do not use `cargo run`: its build progress goes to stderr and mixes with the JSON error a failed command prints there. Add `--json` and read stdout as one JSON object; on failure stdout is empty and stderr is one JSON error. The full reference, with every option and JSON field, is [docs/CLI.md](docs/CLI.md).
 
 ```sh
-cargo run --release -- doctor --json
-cargo run --release -- list --json
-cargo run --release -- new my-film --json
-cargo run --release -- info my-film --json
-cargo run --release -- render my-film --shot 1 --json
-cargo run --release -- stills renders/my-film/my-film-guide-shot01.mp4 --json
-cargo run --release -- render my-film --json
+cargo build --release
+target/release/motion-guide doctor --json
+target/release/motion-guide list --json
+target/release/motion-guide new my-film --json
+cargo build --release
+target/release/motion-guide info my-film --json
+target/release/motion-guide render my-film --shot 1 --json
+target/release/motion-guide stills FILE.mp4 --json
+target/release/motion-guide render my-film --json
 ```
+
+Pass `stills` the `mp4` path that `render --json` printed; a repeated render is a new `-takeN` file, so never assume the first name. `new` refuses a name that exists (`refused.film-exists`): pick another and run it again.
 
 ## Handle failures
 
@@ -60,7 +64,7 @@ It needs FFmpeg 6 or later on `PATH` (run `doctor`) and a Metal Mac, and fails r
 | `export_pipeline.rs`, `native_export.rs` | Forced failures, cleanup and refusals |
 | `docs.rs` | Documented commands parse, help equals docs/CLI.md, error codes match, links resolve, upstream coverage |
 | `journeys.rs` | A person's and an agent's journey from `doctor` to a verified export, in a temporary copy |
-| `forced_failures.rs` | Five forced failures whose hints then succeed |
+| `forced_failures.rs` | Forced failures (FFmpeg missing or untagged, bad camera, existing output, film not built, no Metal, bad shot) whose hints then succeed |
 | `upstream_docs.rs` | The kept upstream guides match upstream's checksums |
 
 When you change a command's help text, an option, an error code or a JSON object, update [docs/CLI.md](docs/CLI.md) in the same change; `tests/docs.rs` fails until they agree.

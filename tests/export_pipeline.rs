@@ -238,6 +238,57 @@ fn an_encoder_that_fails_stops_a_renderer_that_has_written_nothing() {
     );
 }
 
+// Intent: the renderer's own scene or Metal failure is the cause to report
+// when no frame was drawn and the encoder then fails for lack of frames.
+#[test]
+fn a_scene_failure_before_any_frame_is_reported_over_the_encoders() {
+    let dir = TempDir::new("scene-before-encoder");
+    let helper = fake_helper(
+        &dir,
+        r#"echo '{"schema":"motion-guide.error.v1","code":"scene.invalid-camera","class":"scene","exit":4,"message":"starter frame 0, shot 1: bad lens","hint":"Fix the lens","frame":0,"shot":1}' >&2; exit 4"#,
+    );
+    let path = path_with_ffmpeg_stub(&dir, "cat >/dev/null; echo 'no frames' >&2; exit 1");
+    let output = render_with_path(&helper, &dir, &path);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert!(
+        stderr(&output).starts_with("error[scene.invalid-camera]"),
+        "{}",
+        stderr(&output)
+    );
+    assert_nothing_left(&dir, "out");
+}
+
+// Intent: a renderer that only reports a closed pipe is the result of an
+// encoder that died, so the encoder's failure is the one reported.
+#[test]
+fn an_encoder_failure_is_reported_over_the_renderers_broken_pipe() {
+    let dir = TempDir::new("encoder-before-pipe");
+    let helper = fake_helper(
+        &dir,
+        r#"echo '{"schema":"motion-guide.error.v1","code":"render.renderer-failed","class":"render","exit":5,"message":"Broken pipe","hint":"x"}' >&2; exit 5"#,
+    );
+    let path = path_with_ffmpeg_stub(&dir, "cat >/dev/null; echo 'encoder exploded' >&2; exit 1");
+    let output = render_with_path(&helper, &dir, &path);
+    assert_eq!(output.status.code(), Some(5), "{}", stderr(&output));
+    assert!(
+        stderr(&output).starts_with("error[render.encoder-failed]"),
+        "{}",
+        stderr(&output)
+    );
+    assert_nothing_left(&dir, "out");
+}
+
+fn render_with_path(helper: &Path, dir: &TempDir, path: &str) -> std::process::Output {
+    Command::new(STAND_IN)
+        .arg(helper)
+        .arg("render")
+        .args(["--frames", "2", "--out"])
+        .arg(dir.path("out/x.mp4"))
+        .env("PATH", path)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn an_interrupted_export_removes_its_staging_and_stops_both_processes() {
     let dir = TempDir::new("interrupted");

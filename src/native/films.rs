@@ -7,7 +7,7 @@ use crate::{
     timing::{Beat, Film},
 };
 
-pub const STARTER: &str = "starter";
+pub use crate::film_files::STARTER;
 
 /// One film: its frame rate, shots in order, and the function that places
 /// everything for a single frame.
@@ -61,15 +61,7 @@ pub fn find(name: &str) -> Option<FilmDef> {
     all().into_iter().find(|film| film.name == name)
 }
 
-/// Film names are file names and module names: lowercase letters, digits and
-/// hyphens, starting with a letter. `build.rs` repeats this rule.
-pub fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && name.len() <= 40
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && !name.ends_with('-')
-}
+pub use crate::film_files::valid_name;
 
 pub fn check_name(name: &str) -> Result<()> {
     if valid_name(name) {
@@ -94,37 +86,13 @@ pub fn template(name: &str) -> String {
         "//! The film `{name}`, copied from Starter. Edit `SHOTS` for the shot names and\n\
          //! lengths in frames, and `stage` for the camera and the scene of each frame.\n\
          //! Shots count from 1 and frames from 0. Preview with\n\
-         //! `cargo run --release -- render {name} --shot 1`.\n\n{body}\n"
+         //! `target/release/motion-guide render {name} --shot 1`.\n\n{body}\n"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Intent: names become file and module names, so only the documented
-    // shape is accepted.
-    #[test]
-    fn film_names_are_lowercase_letters_digits_and_hyphens() {
-        for good in ["a", "my-film", "alpine2", "a-b-c"] {
-            assert!(valid_name(good), "{good}");
-        }
-        for bad in [
-            "",
-            "My",
-            "2fast",
-            "-x",
-            "x-",
-            "a_b",
-            "a b",
-            "a/b",
-            "../x",
-            "é",
-            &"a".repeat(41),
-        ] {
-            assert!(!valid_name(bad), "{bad:?}");
-        }
-    }
 
     // Intent: Starter's table is upstream's: 24 fps, 48-frame Wide and Track shots.
     #[test]

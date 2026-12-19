@@ -72,6 +72,7 @@ pub enum Code {
     FilmNotBuilt,
     ProjectNotFound,
     InvalidCamera,
+    SceneTooLarge,
     RenderFailed,
     EncoderFailed,
     VerifyFailed,
@@ -107,7 +108,7 @@ const fn entry(
     }
 }
 
-pub const CATALOG: [Entry; 28] = [
+pub const CATALOG: [Entry; 29] = [
     entry(
         Code::UnknownCommand,
         "usage.unknown-command",
@@ -232,7 +233,7 @@ pub const CATALOG: [Entry; 28] = [
         "setup.film-not-built",
         Class::Setup,
         "The film file exists but this build does not include it yet.",
-        "Rebuild, or use `cargo run --release -- COMMAND`, which rebuilds first.",
+        "Run `cargo build --release`, then run the command again.",
     ),
     entry(
         Code::ProjectNotFound,
@@ -247,6 +248,13 @@ pub const CATALOG: [Entry; 28] = [
         Class::Scene,
         "A frame's camera, lens or sun cannot be drawn.",
         "Fix the camera in the film at the frame and shot named; keep the camera apart from its target and not straight above or below it.",
+    ),
+    entry(
+        Code::SceneTooLarge,
+        "scene.too-large",
+        Class::Scene,
+        "A frame has more triangles than the GPU can hold in one buffer.",
+        "Remove or simplify objects in the shot named, then render again.",
     ),
     entry(
         Code::RenderFailed,

@@ -2,7 +2,7 @@
 
 use crate::{
     error::{Code, Error, Result},
-    export::{ffmpeg_arguments, tool_error, tool_version, verify_file},
+    export::{self, Stage, ffmpeg_arguments, tool_error, tool_version, verify_file},
     helper::{self, FRAME_BYTES, HEIGHT, WIDTH},
     native::films::STARTER,
     probe::Expected,
@@ -16,6 +16,19 @@ use std::{
 pub struct Check {
     pub name: &'static str,
     pub outcome: Result<String>,
+    /// The check did not run because a tool it needs failed its own check.
+    /// Its outcome is then not a failure of its own.
+    pub skipped: bool,
+}
+
+impl Check {
+    fn ran(name: &'static str, outcome: Result<String>) -> Check {
+        Check {
+            name,
+            outcome,
+            skipped: false,
+        }
+    }
 }
 
 /// Whether `ffmpeg -encoders` lists the libx264 encoder.
@@ -47,11 +60,9 @@ const ROUNDTRIP_FRAMES: u32 = 2;
 /// an export does, so an FFmpeg that cannot tag BT.709 is found here and not
 /// after a long render.
 fn encode_roundtrip() -> Result<String> {
-    let folder = std::env::temp_dir().join(format!("motion-guide-doctor-{}", std::process::id()));
-    std::fs::create_dir_all(&folder)?;
-    let result = encode_into(&folder.join("check.mp4"));
-    let _ = std::fs::remove_dir_all(&folder);
-    result
+    export::install_signal_cleanup()?;
+    let stage = Stage::create(&std::env::temp_dir())?;
+    encode_into(&stage.path().join("check.mp4"))
 }
 
 fn encode_into(out: &std::path::Path) -> Result<String> {
@@ -129,27 +140,19 @@ fn metal_frame(helper: &helper::Helper) -> Result<String> {
 /// tools first, then the test encode they allow, then the GPU.
 pub fn run() -> Vec<Check> {
     let tools = [
-        Check {
-            name: "ffmpeg",
-            outcome: libx264(),
-        },
-        Check {
-            name: "ffprobe",
-            outcome: tool_version("ffprobe"),
-        },
+        Check::ran("ffmpeg", libx264()),
+        Check::ran("ffprobe", tool_version("ffprobe")),
     ];
     let tools_ready = tools.iter().all(|check| check.outcome.is_ok());
     let mut checks = Vec::from(tools);
-    checks.push(Check {
-        name: "encode",
-        outcome: if tools_ready {
-            encode_roundtrip()
-        } else {
-            Err(Error::coded(
-                Code::FfmpegMissing,
-                "Not run: it needs a working ffmpeg and ffprobe",
-            ))
-        },
+    checks.push(if tools_ready {
+        Check::ran("encode", encode_roundtrip())
+    } else {
+        Check {
+            name: "encode",
+            outcome: Ok("skipped: it needs the ffmpeg and ffprobe checks above to pass".into()),
+            skipped: true,
+        }
     });
     let drawn = helper::native(STARTER).and_then(|native| {
         let table = helper::film(&native)?;
@@ -160,10 +163,7 @@ pub fn run() -> Vec<Check> {
             table.total_frames()
         ))
     });
-    checks.push(Check {
-        name: "Metal",
-        outcome: drawn,
-    });
+    checks.push(Check::ran("Metal", drawn));
     checks
 }
 
@@ -177,8 +177,9 @@ pub fn first_failure(checks: &[Check]) -> Option<Error> {
 pub fn to_json(checks: &[Check]) -> Value {
     json!({
         "schema": "motion-guide.doctor.v1",
-        "ok": checks.iter().all(|check| check.outcome.is_ok()),
+        "ok": first_failure(checks).is_none(),
         "checks": checks.iter().map(|check| match &check.outcome {
+            Ok(detail) if check.skipped => json!({ "name": check.name, "ok": false, "skipped": true, "detail": detail }),
             Ok(detail) => json!({ "name": check.name, "ok": true, "detail": detail }),
             Err(error) => json!({ "name": check.name, "ok": false, "error": error.to_json() }),
         }).collect::<Vec<_>>(),
@@ -188,6 +189,57 @@ pub fn to_json(checks: &[Check]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Intent: the test encode makes its own scratch folder and removes only
+    // that one, so a folder that already has the name an earlier version
+    // used survives.
+    #[test]
+    fn the_test_encode_removes_only_its_own_scratch_folder() {
+        let sentinel =
+            std::env::temp_dir().join(format!("motion-guide-doctor-{}", std::process::id()));
+        std::fs::create_dir_all(&sentinel).unwrap();
+        std::fs::write(sentinel.join("keep"), "theirs").unwrap();
+        let before = scratch_folders();
+        let outcome = encode_roundtrip();
+        let kept = std::fs::read_to_string(sentinel.join("keep"));
+        std::fs::remove_dir_all(&sentinel).unwrap();
+        outcome.unwrap();
+        assert_eq!(kept.unwrap(), "theirs");
+        assert_eq!(scratch_folders(), before);
+    }
+
+    fn scratch_folders() -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| {
+                name.starts_with(&format!(".motion-guide-stage-{}-", std::process::id()))
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    // Intent: a test encode that did not run because a tool failed is shown
+    // as skipped, not as a second failure with the tool's own error.
+    #[test]
+    fn a_skipped_check_is_not_a_failure_in_the_json() {
+        let checks = [
+            Check::ran("ffprobe", Err(Error::coded(Code::FfprobeMissing, "gone"))),
+            Check {
+                name: "encode",
+                outcome: Ok("skipped: it needs the tools".into()),
+                skipped: true,
+            },
+        ];
+        let json = to_json(&checks);
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["checks"][0]["error"]["code"], "setup.ffprobe-missing");
+        assert_eq!(json["checks"][1]["skipped"], true);
+        assert_eq!(json["checks"][1]["ok"], false);
+        assert!(json["checks"][1].get("error").is_none());
+        assert_eq!(first_failure(&checks).unwrap().code(), Code::FfprobeMissing);
+    }
 
     #[test]
     fn libx264_is_found_only_as_an_encoder_name() {

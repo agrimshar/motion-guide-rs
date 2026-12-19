@@ -21,7 +21,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -71,14 +71,25 @@ pub fn abandon_on_signal() -> ! {
     std::process::exit(130)
 }
 
+/// Install the handler once per process; later calls report the first result.
 pub fn install_signal_cleanup() -> Result<()> {
-    ctrlc::set_handler(|| abandon_on_signal()).map_err(|e| Error::new(e.to_string()))
+    static INSTALLED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+    INSTALLED
+        .get_or_init(|| ctrlc::set_handler(|| abandon_on_signal()).map_err(|e| e.to_string()))
+        .clone()
+        .map_err(Error::new)
 }
 
-struct Stage(PathBuf);
+pub struct Stage(PathBuf);
 
 impl Stage {
-    fn create(beside: &Path) -> Result<Stage> {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// A new private folder beside `beside`. Creation fails if the name is
+    /// taken, so a folder this program did not make is never reused or removed.
+    pub fn create(beside: &Path) -> Result<Stage> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -541,9 +552,25 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
     let seconds_taken = started.elapsed().as_secs_f64();
 
     let renderer_log = tail(&stage.0.join("renderer.log"));
-    // The encoder is named first: when it dies, its pipe closes and the
-    // renderer fails as a consequence, whereas a renderer that fails alone
-    // just ends the encoder's input cleanly.
+    // A renderer of this crate ends its log with its own error as JSON, which
+    // keeps the code, frame and shot across the process boundary.
+    let reported = if rendered.success() {
+        None
+    } else {
+        fs::read_to_string(stage.0.join("renderer.log"))
+            .ok()
+            .and_then(|log| log.lines().rev().find_map(Error::from_json))
+    };
+    // A renderer that names its own cause, such as a scene or Metal failure,
+    // comes first even when the encoder also failed for lack of frames. Any
+    // other renderer failure is read as the result of an encoder that died:
+    // its pipe closed and the renderer's write failed.
+    if let Some(error) = reported
+        .clone()
+        .filter(|error| error.code() != Code::RenderFailed)
+    {
+        return Err(error);
+    }
     if !encoded.success() {
         return Err(Error::coded(
             Code::EncoderFailed,
@@ -554,11 +581,6 @@ pub fn export(helper: &Helper, request: &Request) -> Result<Sidecar> {
         ));
     }
     if !rendered.success() {
-        // A renderer of this crate ends its log with its own error as JSON,
-        // which keeps the code, frame and shot across the process boundary.
-        let reported = fs::read_to_string(stage.0.join("renderer.log"))
-            .ok()
-            .and_then(|log| log.lines().rev().find_map(Error::from_json));
         return Err(reported.unwrap_or_else(|| {
             Error::coded(
                 Code::RenderFailed,
@@ -801,6 +823,29 @@ mod tests {
         );
         assert!(!out_mp4.exists());
         assert_eq!(fs::read_to_string(&out_json).unwrap(), "theirs");
+    }
+
+    // Intent: scratch space is only ever made new. A folder that is already
+    // there, even one with this process's name pattern, is left as it is.
+    #[test]
+    fn a_staging_folder_is_new_and_removing_it_leaves_other_folders_alone() {
+        let _serial = serial();
+        let scratch = Scratch::new("stage-owned");
+        let beside = scratch.path("");
+        let theirs = beside.join(format!(".motion-guide-stage-{}-0", std::process::id()));
+        fs::create_dir(&theirs).unwrap();
+        fs::write(theirs.join("keep"), "theirs").unwrap();
+        let (first, second) = (
+            Stage::create(&beside).unwrap(),
+            Stage::create(&beside).unwrap(),
+        );
+        assert_ne!(first.path(), second.path());
+        assert_ne!(first.path(), theirs);
+        let first_path = first.path().to_path_buf();
+        drop(first);
+        assert!(!first_path.exists());
+        assert!(second.path().exists());
+        assert_eq!(fs::read_to_string(theirs.join("keep")).unwrap(), "theirs");
     }
 
     // Intent: a signal handler waits on the registry lock, so the staging

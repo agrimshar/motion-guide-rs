@@ -3,7 +3,7 @@
 
 use crate::{
     error::{Code, Error, Result},
-    export::{self, tool_error},
+    export::{self, Stage, tool_error},
     hash::sha256_file,
     helper::{HEIGHT, WIDTH},
     probe::Expected,
@@ -11,7 +11,9 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs,
+    ffi::CString,
+    fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -96,6 +98,42 @@ pub fn plan(shots: &[(u32, u32, u32)], first: u32, end: u32) -> Vec<Still> {
     stills
 }
 
+/// Why an export record's numbers cannot describe an MP4, or None. `stills`
+/// subtracts and adds these numbers, so a record edited by hand must be refused
+/// before any arithmetic or output.
+fn inconsistency(record: &Record) -> Option<String> {
+    let film = &record.film;
+    if film.fps == 0 {
+        return Some("the film has no frame rate".into());
+    }
+    let mut next = 0u32;
+    for shot in &film.shots {
+        if shot.first != next || shot.frames == 0 {
+            return Some(format!(
+                "shot {} does not start at frame {next} with at least one frame",
+                shot.shot
+            ));
+        }
+        let Some(after) = shot.first.checked_add(shot.frames) else {
+            return Some(format!(
+                "shot {} runs past the largest frame number",
+                shot.shot
+            ));
+        };
+        next = after;
+    }
+    if film.shots.is_empty() {
+        return Some("the film has no shots".into());
+    }
+    let RangeRecord { first, end } = record.range;
+    if first >= end || end > next {
+        return Some(format!(
+            "the frame range {first} to {end} is empty or outside the film's {next} frames"
+        ));
+    }
+    None
+}
+
 fn no_record(mp4: &Path, why: &str) -> Error {
     Error::coded(
         Code::SidecarMissing,
@@ -122,6 +160,12 @@ fn read_record(mp4: &Path) -> Result<Record> {
                 record.schema,
                 export::SCHEMA
             ),
+        ));
+    }
+    if let Some(why) = inconsistency(&record) {
+        return Err(no_record(
+            mp4,
+            &format!("{} is not consistent: {why}", path.display()),
         ));
     }
     Ok(record)
@@ -211,33 +255,53 @@ pub fn write(mp4: &Path, folder: Option<PathBuf>) -> Result<Written> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let staging = parent.join(format!(".motion-guide-stills-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir(&staging)?;
-    let outcome = extract(mp4, &staging, &wanted).and_then(|()| {
-        let mut written = Vec::new();
-        for still in stills {
-            let index = wanted
-                .binary_search(&(still.frame - record.range.first))
-                .expect("every planned frame was requested");
-            let from = staging.join(format!("{:04}.png", index + 1));
-            let to = staging.join(&still.name);
-            fs::copy(&from, &to)?;
-            written.push((still, folder.join(to.file_name().expect("a file name"))));
-        }
-        for index in 0..wanted.len() {
-            fs::remove_file(staging.join(format!("{:04}.png", index + 1)))?;
-        }
-        fs::rename(&staging, &folder)?;
-        Ok(written)
-    });
-    if outcome.is_err() {
-        let _ = fs::remove_dir_all(&staging);
+    export::install_signal_cleanup()?;
+    // The staging folder is created exclusively and removed, with nothing
+    // else, when this function ends or a signal arrives.
+    let stage = Stage::create(parent)?;
+    extract(mp4, stage.path(), &wanted)?;
+    let mut written = Vec::new();
+    for still in stills {
+        let index = wanted
+            .binary_search(&(still.frame - record.range.first))
+            .expect("every planned frame was requested");
+        let from = stage.path().join(format!("{:04}.png", index + 1));
+        let to = stage.path().join(&still.name);
+        fs::copy(&from, &to)?;
+        written.push((still, folder.join(&to.file_name().expect("a file name"))));
     }
+    for index in 0..wanted.len() {
+        fs::remove_file(stage.path().join(format!("{:04}.png", index + 1)))?;
+    }
+    rename_new(stage.path(), &folder).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => Error::coded(
+            Code::OutputExists,
+            format!("Refusing to overwrite {}", folder.display()),
+        ),
+        _ => Error::from(e),
+    })?;
     Ok(Written {
         folder,
-        stills: outcome?,
+        stills: written,
     })
+}
+
+/// Rename `from` to `to`, failing with AlreadyExists when anything, even an
+/// empty folder made a moment ago, is at `to`. A plain rename would replace an
+/// empty folder.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let as_c = |path: &Path| {
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path holds a NUL byte"))
+    };
+    let (from, to) = (as_c(from)?, as_c(to)?);
+    // SAFETY: both pointers are valid NUL-terminated strings for the call.
+    let status = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Decode exactly the frames `wanted` (zero-based positions in the MP4) into
@@ -297,6 +361,96 @@ mod tests {
     use super::*;
 
     const STARTER: [(u32, u32, u32); 2] = [(1, 0, 48), (2, 48, 48)];
+
+    fn record(shots: &str, range: (u32, u32), fps: u32) -> Record {
+        serde_json::from_str(&format!(
+            r#"{{"schema":"{}","film":{{"fps":{fps},"shots":{shots}}},"range":{{"first":{},"end":{}}},"mp4":{{"sha256":"x"}}}}"#,
+            export::SCHEMA, range.0, range.1
+        ))
+        .unwrap()
+    }
+
+    const TWO_SHOTS: &str =
+        r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":48,"frames":48}]"#;
+
+    // Intent: an export record whose numbers cannot describe the film is
+    // refused before any arithmetic or output.
+    #[test]
+    fn a_record_that_does_not_describe_a_film_is_refused() {
+        assert_eq!(inconsistency(&record(TWO_SHOTS, (0, 96), 24)), None);
+        assert_eq!(inconsistency(&record(TWO_SHOTS, (45, 50), 24)), None);
+        let gap = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":49,"frames":48}]"#;
+        let overlap = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":47,"frames":48}]"#;
+        let late = r#"[{"shot":1,"first":1,"frames":48}]"#;
+        let empty_shot = r#"[{"shot":1,"first":0,"frames":0}]"#;
+        let overflow = r#"[{"shot":1,"first":0,"frames":4294967295},{"shot":2,"first":4294967295,"frames":2}]"#;
+        for (name, bad) in [
+            ("a gap", record(gap, (0, 96), 24)),
+            ("an overlap", record(overlap, (0, 95), 24)),
+            ("a late first shot", record(late, (1, 40), 24)),
+            ("an empty shot", record(empty_shot, (0, 1), 24)),
+            ("overflowing shots", record(overflow, (0, 5), 24)),
+            ("no shots", record("[]", (0, 1), 24)),
+            ("no frame rate", record(TWO_SHOTS, (0, 96), 0)),
+            ("an inverted range", record(TWO_SHOTS, (50, 45), 24)),
+            ("an empty range", record(TWO_SHOTS, (7, 7), 24)),
+            ("a range past the film", record(TWO_SHOTS, (0, 97), 24)),
+        ] {
+            assert!(inconsistency(&bad).is_some(), "{name} was accepted");
+        }
+    }
+
+    // Intent: nothing is written for a record that cannot be trusted, and the
+    // MP4 and record are left as they were.
+    #[test]
+    fn an_inconsistent_record_writes_nothing_and_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("mg-stills-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("a.mp4");
+        std::fs::write(&mp4, "not a video").unwrap();
+        let shots = r#"[{"shot":1,"first":0,"frames":48},{"shot":2,"first":49,"frames":47}]"#;
+        let text = format!(
+            r#"{{"schema":"{}","film":{{"fps":24,"shots":{shots}}},"range":{{"first":0,"end":96}},"mp4":{{"sha256":"x"}}}}"#,
+            export::SCHEMA
+        );
+        std::fs::write(dir.join("a.json"), &text).unwrap();
+        let error = write(&mp4, Some(dir.join("out"))).err().expect("an error");
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let record = std::fs::read_to_string(dir.join("a.json")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(error.code(), Code::SidecarMissing);
+        assert!(
+            error
+                .to_string()
+                .contains("shot 2 does not start at frame 48"),
+            "{error}"
+        );
+        assert_eq!(left, ["a.json", "a.mp4"]);
+        assert_eq!(record, text);
+    }
+
+    // Intent: stills never replace a destination, even an empty folder made
+    // after the early check.
+    #[test]
+    fn publishing_refuses_any_existing_destination_and_keeps_both_folders() {
+        let dir = std::env::temp_dir().join(format!("mg-stills-rename-{}", std::process::id()));
+        let (from, taken, free) = (dir.join("from"), dir.join("taken"), dir.join("free"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::write(from.join("a.png"), "x").unwrap();
+        let refused = rename_new(&from, &taken).unwrap_err();
+        let both = (from.join("a.png").exists(), taken.exists());
+        rename_new(&from, &free).unwrap();
+        let moved = free.join("a.png").exists() && !from.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(both, (true, true));
+        assert!(moved);
+    }
 
     fn named(stills: &[Still]) -> Vec<(&str, u32)> {
         stills.iter().map(|s| (s.name.as_str(), s.frame)).collect()

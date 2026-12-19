@@ -4,36 +4,21 @@
 
 use std::{env, fs, path::Path};
 
-/// Same rule as `native::films::valid_name`; a build script cannot import the
-/// crate it builds. A file that breaks it is reported and left out.
-fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && name.len() <= 40
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && !name.ends_with('-')
-}
+#[path = "src/film_files.rs"]
+mod film_files;
 
 fn main() {
     let root = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
     let folder = Path::new(&root).join("films");
     println!("cargo:rerun-if-changed=films");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/film_files.rs");
 
-    let mut names: Vec<String> = fs::read_dir(&folder)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter_map(|file| file.strip_suffix(".rs").map(str::to_string))
-        .filter(|name| {
-            let ok = valid_name(name) && name != "starter";
-            if !ok {
-                println!("cargo:warning=films/{name}.rs is not a film: names are lowercase letters, digits and hyphens, and starter is reserved");
-            }
-            ok
-        })
-        .collect();
-    names.sort();
+    let found = film_files::scan(&folder);
+    for (file, why) in &found.left_out {
+        println!("cargo:warning=films/{file} is not built as a film: {why}");
+    }
+    let names = found.films;
 
     let mut modules = String::new();
     let mut registry = String::from("fn user_films() -> Vec<FilmDef> {\n    vec![\n");

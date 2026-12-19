@@ -159,18 +159,23 @@ fn a_native_export_runs_with_only_ffmpeg_on_the_path() {
 // before any frame is written.
 #[test]
 fn the_native_renderer_refuses_other_passes_and_bad_ranges_without_output() {
-    for args in [
-        ["0", "1", "1", "0"],
-        ["0", "1", "0", "1"],
-        ["96", "1", "0", "0"],
-        ["95", "2", "0", "0"],
-        ["0", "0", "0", "0"],
+    for (args, code) in [
+        (["0", "1", "1", "0"], "refused.pass-unavailable"),
+        (["0", "1", "0", "1"], "refused.pass-unavailable"),
+        (["96", "1", "0", "0"], "usage.bad-range"),
+        (["95", "2", "0", "0"], "usage.bad-range"),
+        (["0", "0", "0", "0"], "usage.bad-range"),
     ] {
         let output = Command::new(CLI)
-            .arg("native-frames")
+            .args(["native-frames", "starter"])
             .args(args)
             .output()
             .unwrap();
+        let error = stderr(&output);
+        assert!(
+            error.contains(&format!("\"code\":\"{code}\"")),
+            "{args:?}: {error}"
+        );
         assert!(!output.status.success(), "accepted {args:?}");
         assert!(output.stdout.is_empty(), "{args:?} wrote frames");
     }

@@ -244,7 +244,10 @@ impl Renderer {
     fn reserve(&mut self, count: u64) -> Result<()> {
         let limit = self.device.limits().max_storage_buffer_binding_size;
         if count * TRIANGLE_BYTES > limit {
-            return Err(Error::new("Too many triangles."));
+            return Err(Error::coded(
+                Code::SceneTooLarge,
+                format!("{count} triangles do not fit the {limit} byte buffer limit"),
+            ));
         }
         if count * TRIANGLE_BYTES > self.triangles.size() {
             self.triangles = triangle_buffer(&self.device, count.next_power_of_two());
@@ -266,7 +269,9 @@ impl Renderer {
 
     /// Queue one frame's drawing and its copy into readback `slot`.
     pub fn submit(&mut self, scene: &Scene, slot: usize) -> Result<()> {
-        let camera = scene.camera_uniform().map_err(Error::new)?;
+        let camera = scene
+            .camera_uniform()
+            .map_err(|reason| Error::coded(Code::InvalidCamera, reason))?;
         let shadows = camera.sun[3] > 0.0;
         let count = scene.triangles.len() as u64;
         self.reserve(count)?;

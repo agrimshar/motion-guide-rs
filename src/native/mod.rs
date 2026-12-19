@@ -10,7 +10,7 @@ pub mod scene;
 pub mod starter;
 
 use crate::{
-    error::{Code, Error, Result, SceneSpot},
+    error::{Class, Code, Error, Result, SceneSpot},
     timing::Film,
 };
 use films::FilmDef;
@@ -62,15 +62,17 @@ pub fn render(def: &FilmDef, first: u32, count: u32, out: &mut impl Write) -> Re
         let slot = i as usize % gpu::RING_SIZE;
         let frame = first + i;
         let scene = sample(def, &film, frame)?;
-        if let Err(reason) = scene.camera_uniform() {
+        renderer.submit(&scene, slot).map_err(|error| {
+            if error.class() != Class::Scene {
+                return error;
+            }
             let shot = film.beat(frame).map_or(0, |beat| beat.shot);
-            return Err(Error::coded(
-                Code::InvalidCamera,
-                format!("{} frame {frame}, shot {shot}: {reason}", def.name),
+            Error::coded(
+                error.code(),
+                format!("{} frame {frame}, shot {shot}: {error}", def.name),
             )
-            .at(SceneSpot { frame, shot }));
-        }
-        renderer.submit(&scene, slot)?;
+            .at(SceneSpot { frame, shot })
+        })?;
         pending.push_back(slot);
     }
     for slot in pending {

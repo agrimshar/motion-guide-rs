@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Setup](SETUP.md) · [Direct a film](DIRECTING.md) · [Agents](../AGENTS.md)
 
-Everything `motion-guide` does is one of seven commands. Run them as `cargo run --release -- COMMAND`, or as `motion-guide COMMAND` when the binary is on your `PATH`. The text in each block below is exactly what `motion-guide help COMMAND` and `motion-guide COMMAND --help` print; a test keeps them equal.
+Everything `motion-guide` does is one of seven commands. Build once with `cargo build --release`, then run them as `target/release/motion-guide COMMAND`, or as `motion-guide COMMAND` when the binary is on your `PATH`. Build again after you add or edit a film. Avoid `cargo run` for scripts and agents: its build messages share stderr with the JSON error a failed command prints there. The text in each block below is exactly what `motion-guide help COMMAND` and `motion-guide COMMAND --help` print; a test keeps them equal.
 
 ## Commands
 
@@ -39,7 +39,8 @@ Usage: motion-guide doctor [--json]
 
 Check everything an export needs: FFmpeg with libx264, ffprobe, a test encode
 that must come back tagged BT.709, and a Metal device that draws one frame.
-Exit status 3 when a check fails; each failure names the fix.
+Exit status 3 when a check fails; each failure names the fix. When ffmpeg or
+ffprobe fails, the test encode is skipped, not failed.
 ```
 
 ### list
@@ -70,8 +71,8 @@ where each cut falls. FILM defaults to starter.
 Usage: motion-guide new NAME [--json]
 
 Copy the Starter film to films/NAME.rs. NAME is lowercase letters, digits and
-hyphens, starting with a letter. Edit the file, then run any command through
-`cargo run --release --`, which rebuilds so the film is included.
+hyphens, starting with a letter. Edit the file, then run `cargo build --release`
+so the program includes the film.
 An existing film is never overwritten.
 ```
 
@@ -121,7 +122,7 @@ With `--json`, a command prints exactly one JSON object on stdout when it succee
 
 | Command | `schema` | Fields |
 | --- | --- | --- |
-| `doctor` | `motion-guide.doctor.v1` | `ok`; `checks`: a list of `{name, ok, detail}` or `{name, ok, error}` where `error` is the error object below. Exit status 3 when `ok` is false |
+| `doctor` | `motion-guide.doctor.v1` | `ok`; `checks`: a list of `{name, ok, detail}`, `{name, ok, error}` where `error` is the error object below, or `{name, ok: false, skipped: true, detail}` for the test encode when ffmpeg or ffprobe failed. Exit status 3 when `ok` is false |
 | `list` | `motion-guide.list.v1` | `films`: `{name, source, built, fps, frames, seconds, shots}`; a film not built yet has only `name`, `source` and `built: false` |
 | `info` | `motion-guide.info.v1` | `film`, `fps`, `frames`, `seconds`, `cuts` (the first frame after each cut), `shots`: `{shot, name, first, last, frames, seconds}` |
 | `new` | `motion-guide.new.v1` | `name`, `file`, `template`, `next` (commands to run next) |
@@ -210,7 +211,7 @@ setup (exit 3)
     next: Run `motion-guide list` for the film names.
   setup.film-not-built
     The film file exists but this build does not include it yet.
-    next: Rebuild, or use `cargo run --release -- COMMAND`, which rebuilds first.
+    next: Run `cargo build --release`, then run the command again.
   setup.project-not-found
     The current folder is not inside a motion-guide checkout.
     next: Run `cd` into the motion-guide folder, then try again.
@@ -219,6 +220,9 @@ scene (exit 4)
   scene.invalid-camera
     A frame's camera, lens or sun cannot be drawn.
     next: Fix the camera in the film at the frame and shot named; keep the camera apart from its target and not straight above or below it.
+  scene.too-large
+    A frame has more triangles than the GPU can hold in one buffer.
+    next: Remove or simplify objects in the shot named, then render again.
 
 render (exit 5)
   render.renderer-failed

@@ -13,7 +13,10 @@ use std::{
 /// binary happens one copy at a time.
 static BUILD: Mutex<()> = Mutex::new(());
 
-/// Copy every file the checkout tracks, or has added and not ignored.
+/// Copy every file the checkout tracks, or has added and not ignored, except
+/// the films in `films/`. A person's own films would otherwise take the names
+/// the journeys create (`my-film`, `broken`, `later`) and fail them, or fail
+/// to build; the copy needs only the built-in Starter.
 pub fn copy_project(dir: &TempDir) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
     let listing = Command::new("git")
@@ -31,6 +34,9 @@ pub fn copy_project(dir: &TempDir) -> PathBuf {
     let copy = dir.path("project");
     for name in listing.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()) {
         let name = String::from_utf8(name.to_vec()).unwrap();
+        if name.starts_with("films/") && name.ends_with(".rs") {
+            continue;
+        }
         let from = source.join(&name);
         if from.is_file() {
             let to = copy.join(&name);

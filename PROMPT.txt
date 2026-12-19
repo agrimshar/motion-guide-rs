@@ -3,20 +3,22 @@ Adapted from the starter prompt in cth9191/cpp-motion-guide (MIT, Chase AI).
 
 Read AGENTS.md, README.md and src/native/starter.rs first. This tool runs only
 on an Apple Silicon Mac; if this is not one, stop and tell me.
-Check the tools with `cargo run --release -- doctor --json`. If a check fails,
+Build with `cargo build --release`, then check the tools with
+`target/release/motion-guide doctor --json`. If a check fails,
 read its error.hint, tell me which tool is missing and link docs/SETUP.md.
 Do not install anything without asking me.
 
-Make a film with `cargo run --release -- new my-film`, using a unique
-lowercase name. Edit only the new file films/my-film.rs.
+Make a film with `target/release/motion-guide new my-film`, using a unique
+lowercase name. Edit only the new file films/my-film.rs, and run
+`cargo build --release` after every edit.
 Block the action with simple shapes and clear silhouettes. Set each camera
 position, lens and move. Keep scale and screen direction consistent.
 Use whole frames and check that the shots add up to the requested length.
 
-Run `cargo run --release -- info my-film --json` and compare the totals with
-my request. Preview the hardest shot with `cargo run --release -- render my-film --shot 1 --json`,
-then render the full film. Run `cargo run --release -- stills FILE.mp4` on the
-MP4 and look at the start, middle and end of each shot and both sides of every
+Run `target/release/motion-guide info my-film --json` and compare the totals with
+my request. Preview the hardest shot with `target/release/motion-guide render my-film --shot 1 --json`,
+then render the full film. Run `target/release/motion-guide stills FILE.mp4` on the
+MP4 path that render printed (mp4 in its JSON) and look at the start, middle and end of each shot and both sides of every
 cut. Fix unclear action and render again; each default render keeps the
 earlier take.
 

@@ -103,7 +103,8 @@ Usage: motion-guide doctor [--json]
 
 Check everything an export needs: FFmpeg with libx264, ffprobe, a test encode
 that must come back tagged BT.709, and a Metal device that draws one frame.
-Exit status 3 when a check fails; each failure names the fix.
+Exit status 3 when a check fails; each failure names the fix. When ffmpeg or
+ffprobe fails, the test encode is skipped, not failed.
 ";
 
 pub const LIST_HELP: &str = "\
@@ -125,8 +126,8 @@ pub const NEW_HELP: &str = "\
 Usage: motion-guide new NAME [--json]
 
 Copy the Starter film to films/NAME.rs. NAME is lowercase letters, digits and
-hyphens, starting with a letter. Edit the file, then run any command through
-`cargo run --release --`, which rebuilds so the film is included.
+hyphens, starting with a letter. Edit the file, then run `cargo build --release`
+so the program includes the film.
 An existing film is never overwritten.
 ";
 
@@ -370,13 +371,26 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Invocation> {
         }
         let value = match inline {
             Some(value) => value,
-            None => flags
-                .next()
-                .map(|token| match token.inline {
+            None => {
+                let token = flags.next().ok_or_else(|| {
+                    Error::coded(Code::MissingValue, format!("{flag} needs a value"))
+                })?;
+                // `--out --shot 2` is a missing value, not a folder named
+                // `--shot`. A signed number such as -5 is still a value.
+                if token.text.starts_with('-') && token.text.parse::<i64>().is_err() {
+                    return Err(Error::coded(
+                        Code::MissingValue,
+                        format!("{flag} needs a value, but the next word is {}", token.text),
+                    )
+                    .hint(format!(
+                        "Write the value after {flag}, or {flag}=VALUE; start a path that begins with - with ./"
+                    )));
+                }
+                match token.inline {
                     Some(value) => format!("{}={value}", token.text),
                     None => token.text,
-                })
-                .ok_or_else(|| Error::coded(Code::MissingValue, format!("{flag} needs a value")))?,
+                }
+            }
         };
         match (name.as_str(), flag.as_str()) {
             ("render", "--shot") => once(&mut selection.shot, &flag, number(&flag, &value)?)?,
@@ -505,6 +519,23 @@ mod tests {
         );
     }
 
+    // Intent: a flag after a value-taking option is not that option's value,
+    // so `stills a.mp4 --out --bogus` cannot name a folder `--bogus`; an
+    // explicit `=` still takes any text.
+    #[test]
+    fn a_flag_shaped_word_is_never_swallowed_as_a_value() {
+        let Command::Stills { out, .. } = command("stills a.mp4 --out=-odd") else {
+            panic!("not a stills command");
+        };
+        assert_eq!(out, Some(PathBuf::from("-odd")));
+        let Command::Render { selection, .. } = command("render --start -1 --frames 3") else {
+            panic!("not a render command");
+        };
+        assert_eq!((selection.start, selection.frames), (Some(-1), Some(3)));
+        let error = parse_line("stills a.mp4 --out --bogus").unwrap_err();
+        assert!(error.to_string().contains("--bogus"), "{error}");
+    }
+
     #[test]
     fn a_negative_start_reaches_range_checking() {
         let Command::Render { selection, .. } = command("render --start -1") else {
@@ -519,6 +550,9 @@ mod tests {
         for (line, code) in [
             ("bogus", Code::UnknownCommand),
             ("render --shot", Code::MissingValue),
+            ("stills a.mp4 --out --shot", Code::MissingValue),
+            ("render --out --pass guide", Code::MissingValue),
+            ("render --shot --json", Code::MissingValue),
             ("render --shot two", Code::BadNumber),
             ("render --shot=", Code::BadNumber),
             ("render --pass sepia", Code::BadPass),

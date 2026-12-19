@@ -30,19 +30,20 @@ Any FFmpeg that has `libx264`, includes `ffprobe` and tags its output BT.709 wor
 From the project folder:
 
 ```sh
-cargo run --release -- doctor
+cargo build --release
+target/release/motion-guide doctor
 ```
 
-The first run compiles for a minute or so; later runs start at once. You should see four `ok` lines: `ffmpeg`, `ffprobe`, `encode` and `Metal`. The Metal line names your GPU, for example `Metal / Apple M5 Max`. Each `FAIL` line ends with a `next:` step. [Troubleshooting](#troubleshooting) explains each.
+The build takes a few minutes the first time and needs Apple's command line tools for the linker; later builds are quick. You should see four `ok` lines: `ffmpeg`, `ffprobe`, `encode` and `Metal`. The Metal line names your GPU, for example `Metal / Apple M5 Max`. Each `FAIL` line ends with a `next:` step. If `ffmpeg` or `ffprobe` fails, `encode` shows `SKIP` because it cannot run yet; fix the failed line first. [Troubleshooting](#troubleshooting) explains each.
 
 ## 3. Render the first film
 
 ```sh
-cargo run --release -- render
+target/release/motion-guide render
 open renders/starter/starter-guide.mp4
 ```
 
-You should see a four-second shot of an orange ball crossing a row of posts. The wide shot cuts to a close tracking shot at two seconds. Next to the MP4 is a `.json` record of the cuts, frame count, GPU, export time and checksum. Rendering again writes `starter-guide-take2.mp4` instead of replacing the first.
+You should see a four-second shot of an orange ball crossing a row of posts. The wide shot cuts to a close tracking shot at two seconds. Next to the MP4 is a `.json` record of the cuts, frame count, GPU, export time and checksum. Rendering again writes a new `-takeN` file, such as `starter-guide-take2.mp4`, instead of replacing the first; the command prints the path it wrote.
 
 ## Updating
 
@@ -59,13 +60,13 @@ Every failure prints `error[CODE]: what happened` and `next: what to do`, and th
 | `setup.libx264-missing` | Your FFmpeg lacks the H.264 encoder | Check `ffmpeg -hide_banner -encoders` for `libx264`; install a full build |
 | `setup.ffmpeg-colour-untagged` | Your FFmpeg did not tag BT.709; [one build is known](#ffmpeg-91-omits-bt709-tags) | Use another FFmpeg build and run `doctor` |
 | `setup.metal-unavailable` | No Metal device drew a frame: a virtual machine, a remote session or a Mac without a GPU | Run in a desktop session on an Apple Silicon Mac |
-| `setup.project-not-found` | `new` or `list` ran outside the project folder | `cd` into the folder that holds `Cargo.toml` |
+| `setup.project-not-found` | `new` ran outside the project folder (`list` and `info` work anywhere, and show only built-in films there) | `cd` into the folder that holds `Cargo.toml` |
 | `setup.film-unknown` | No film has that name; the message names the nearest one | `motion-guide list` |
-| `setup.film-not-built` | `films/NAME.rs` exists but this build was made before it | Use `cargo run --release -- COMMAND`, which rebuilds first |
+| `setup.film-not-built` | `films/NAME.rs` exists but this build was made before it | Run `cargo build --release`, then the command again |
 | `render.hard-links-unsupported` | The destination is on a volume without hard links, such as exFAT | Write to an APFS volume |
 | `render.verify-failed` | The MP4 did not match the request | Nothing is kept. Run `doctor`, then render again |
 | A linker error from `cargo` | Apple's command line tools are missing or out of date | `xcode-select --install` |
 
-If `cargo run` itself fails before the program starts, read its first error line; the usual cause is the last row above.
+If `cargo build` itself fails, read its first error line; the usual cause is the last row above.
 
 [Create a film](DIRECTING.md) · [Five-step workflow](WORKFLOW.md)

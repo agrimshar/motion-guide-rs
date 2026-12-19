@@ -1,4 +1,4 @@
-//! Intent: the five failures a first-time person or agent is most likely to
+//! Intent: the failures a first-time person or agent is most likely to
 //! hit each print their documented code, exit with their class, and name a
 //! next step that, once followed, makes the same command succeed.
 
@@ -205,15 +205,89 @@ fn a_film_that_is_not_built_yet_says_to_rebuild_and_works_after() {
     assert_eq!(failed.status.code(), Some(3), "{}", stderr(&failed));
     let text = stderr(&failed);
     assert!(text.starts_with("error[setup.film-not-built]"), "{text}");
-    assert!(text.contains("cargo run --release -- COMMAND"), "{text}");
+    assert!(text.contains("cargo build --release"), "{text}");
     let unlisted = stdout(&run(&bin, &project, &["list"]));
     assert!(
         unlisted.contains("later") && unlisted.contains("not built yet"),
         "{unlisted}"
     );
 
-    // The hint: rebuild, which `cargo run` does first.
+    // The hint: rebuild, which the hint names.
     let bin = build(&project);
     let fixed = run(&bin, &project, &["render", "later", "--shot", "1"]);
     assert!(fixed.status.success(), "{}", stderr(&fixed));
+}
+
+// 6. No Metal device, as on a Mac session without a GPU: the approved
+// recovery is to run where one exists, here by leaving the exclusion out.
+#[test]
+fn an_unavailable_metal_device_fails_doctor_and_render_and_works_without_the_exclusion() {
+    require_ffmpeg();
+    let dir = TempDir::new("no-metal");
+    let out = dir.path("out/clip.mp4");
+    let excluded = |args: &[&str]| {
+        Command::new(CLI)
+            .args(args)
+            .env("WGPU_BACKEND", "vulkan")
+            .output()
+            .unwrap()
+    };
+    let doctor = excluded(&["doctor", "--json"]);
+    let error = json_error(&doctor, "setup.metal-unavailable", 3);
+    assert!(
+        error["hint"]
+            .as_str()
+            .unwrap()
+            .contains("Apple Silicon Mac")
+    );
+    let report = json_out(&doctor);
+    assert_eq!(report["ok"], false);
+    // The tools passed, so only Metal is reported as failed.
+    assert_eq!(report["checks"][2]["ok"], true);
+    assert_eq!(report["checks"][3]["ok"], false);
+    let render = excluded(&[
+        "render",
+        "--frames",
+        "2",
+        "--json",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    json_error_alone(&render, "setup.metal-unavailable", 3);
+    assert!(!out.exists());
+
+    let fixed = Command::new(CLI)
+        .args(["render", "--frames", "2", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(fixed.status.success(), "{}", stderr(&fixed));
+}
+
+// 7. A shot number past the end of the film.
+#[test]
+fn a_shot_past_the_end_names_the_shot_table_and_the_corrected_command_works() {
+    require_ffmpeg();
+    let dir = TempDir::new("bad-shot");
+    let out = dir.path("out/clip.mp4");
+    let render = |shot: &str| {
+        Command::new(CLI)
+            .args(["render", "--shot", shot, "--json", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap()
+    };
+    let failed = render("3");
+    let error = json_error_alone(&failed, "usage.bad-range", 2);
+    assert!(
+        error["hint"]
+            .as_str()
+            .unwrap()
+            .contains("motion-guide info"),
+        "{error}"
+    );
+    assert!(!out.exists());
+    let fixed = render("2");
+    assert!(fixed.status.success(), "{}", stderr(&fixed));
+    assert!(out.is_file());
 }

@@ -194,6 +194,7 @@ fn an_agent_goes_from_doctor_to_a_verified_export_with_json_only() {
     );
     let missing = run(&bin, &project, &["info", "my-film", "--json"]);
     json_error_alone(&missing, "setup.film-not-built", 3);
+    lengthen_the_lens(&project);
     let bin = build(&project);
 
     let info = json_out(&run(&bin, &project, &["info", "my-film", "--json"]));
@@ -270,6 +271,77 @@ fn an_agent_goes_from_doctor_to_a_verified_export_with_json_only() {
             .unwrap()
             .ends_with("my-film-guide-shot01.mp4")
     );
+
+    // The full film: hashed, with its export time, and its stills.
+    let full = json_out(&run(&bin, &project, &["render", "my-film", "--json"]));
+    let full_mp4 = project.join(full["mp4"].as_str().unwrap());
+    assert!(full_mp4.ends_with("renders/my-film/my-film-guide.mp4"));
+    assert_eq!(full["export"]["mp4"]["sha256"], sha256(&full_mp4));
+    assert_eq!(full["export"]["range"]["frames"], 96);
+    assert!(full["export"]["export_seconds"].as_f64().unwrap() > 0.0);
+    parity::assert_stream(&full_mp4, 96);
+    let full_stills = json_out(&run(
+        &bin,
+        &project,
+        &["stills", full["mp4"].as_str().unwrap(), "--json"],
+    ));
+    assert_eq!(full_stills["stills"].as_array().unwrap().len(), 8);
+    // The 50 mm lens of the film fills more of the frame than Starter's.
+    let starter = json_out(&run(
+        &bin,
+        &project,
+        &[
+            "render",
+            "--shot",
+            "1",
+            "--out",
+            "renders/starter-wide.mp4",
+            "--json",
+        ],
+    ));
+    let (mine, theirs) = (
+        parity::decode(&full_mp4),
+        parity::decode(&project.join(starter["mp4"].as_str().unwrap())),
+    );
+    assert!(parity::ball(&mine[47]).0 > parity::ball(&theirs[47]).0 * 3 / 2);
+
+    // A tampered MP4 is refused with a code and no stills; the original is accepted.
+    let good = fs::read(&full_mp4).unwrap();
+    let mut tampered = good.clone();
+    tampered.push(0);
+    fs::write(&full_mp4, &tampered).unwrap();
+    let before = dir_names(&project.join("renders/my-film"));
+    let refused = run(
+        &bin,
+        &project,
+        &["stills", full["mp4"].as_str().unwrap(), "--json"],
+    );
+    json_error_alone(&refused, "render.verify-failed", 5);
+    assert_eq!(dir_names(&project.join("renders/my-film")), before);
+    fs::write(&full_mp4, good).unwrap();
+    let accepted = run(
+        &bin,
+        &project,
+        &["stills", full["mp4"].as_str().unwrap(), "--json"],
+    );
+    assert!(accepted.status.success(), "{}", stderr(&accepted));
+
+    // Stills never write into a folder that exists, even an empty one.
+    fs::create_dir(project.join("renders/taken")).unwrap();
+    let refused = run(
+        &bin,
+        &project,
+        &[
+            "stills",
+            full["mp4"].as_str().unwrap(),
+            "--out",
+            "renders/taken",
+            "--json",
+        ],
+    );
+    json_error_alone(&refused, "refused.output-exists", 6);
+    assert!(dir_names(&project.join("renders/taken")).is_empty());
+
     let version = json_out(&run(&bin, &project, &["--version", "--json"]));
     assert_eq!(
         version["upstream"]["commit"],

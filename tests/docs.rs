@@ -26,7 +26,7 @@ fn read(path: &str) -> String {
 }
 
 /// The guides this project wrote, as paths from the root.
-const GUIDES: [&str; 11] = [
+const GUIDES: [&str; 12] = [
     "README.md",
     "AGENTS.md",
     "NOTICE.md",
@@ -37,26 +37,46 @@ const GUIDES: [&str; 11] = [
     "docs/WORKFLOW.md",
     "docs/CLI.md",
     "docs/UPSTREAM.md",
+    "docs/upstream/README.md",
     "tests/data/README.md",
 ];
 
-/// A word with three capital letters in a row is a placeholder such as
-/// FILM or FILE.mp4, which no command line can parse.
-fn is_placeholder(word: &str) -> bool {
-    word.as_bytes()
-        .windows(3)
-        .any(|w| w.iter().all(u8::is_ascii_uppercase))
-}
+/// What the guides write where a person supplies a value.
+const PLACEHOLDERS: [(&str, &str); 8] = [
+    ("N", "2"),
+    ("F", "0"),
+    ("FILE.mp4", "renders/starter/starter-guide.mp4"),
+    ("FILM", "starter"),
+    ("NAME", "my-film"),
+    ("COMMAND", "render"),
+    ("TOPIC", "render"),
+    ("FILE", "starter-guide.mp4"),
+];
 
 /// The arguments of a command written as `motion-guide ...` or
-/// `cargo run --release -- ...`, if `text` is one.
+/// `target/release/motion-guide ...`, if `text` is one, with each placeholder
+/// replaced by a real value so the whole line is parsed.
 fn arguments(text: &str) -> Option<Vec<String>> {
     let text = text.split(" # ").next()?.trim();
     let rest = text
-        .strip_prefix("cargo run --release -- ")
+        .strip_prefix("target/release/motion-guide ")
         .or_else(|| text.strip_prefix("motion-guide "))?;
-    let words: Vec<String> = rest.split_whitespace().map(String::from).collect();
-    (!words.iter().any(|w| is_placeholder(w))).then_some(words)
+    Some(
+        rest.split_whitespace()
+            .map(|word| {
+                // One-letter placeholders match whole words only.
+                PLACEHOLDERS
+                    .iter()
+                    .fold(word.to_string(), |word, (from, to)| {
+                        if from.len() == 1 {
+                            if word == *from { to.to_string() } else { word }
+                        } else {
+                            word.replace(from, to)
+                        }
+                    })
+            })
+            .collect(),
+    )
 }
 
 /// Every command a guide shows, in a `sh` block or as inline code.
@@ -101,13 +121,14 @@ fn every_command_the_guides_show_parses() {
 
 #[test]
 fn the_command_extractor_reads_blocks_spans_and_comments() {
-    let text = "```sh\ncargo run --release -- info my-film # shots\nopen x.mp4\n```\nUse `motion-guide render --shot=2` or `motion-guide help COMMAND`.\n```text\nmotion-guide nonsense\n```\n";
+    let text = "```sh\ntarget/release/motion-guide info my-film # shots\nopen x.mp4\n```\nUse `motion-guide render --shot=2` or `motion-guide help COMMAND`.\n```text\nmotion-guide nonsense\n```\n";
     let found = documented_commands(text);
     assert_eq!(
         found,
         [
             vec!["info".to_string(), "my-film".to_string()],
             vec!["render".to_string(), "--shot=2".to_string()],
+            vec!["help".to_string(), "render".to_string()],
         ]
     );
 }
@@ -206,44 +227,74 @@ fn anchors(text: &str) -> Vec<String> {
     found
 }
 
+/// Every relative link in `text`, written in `guide`, that points at a missing
+/// file or a heading the file does not have, and how many links were checked.
+fn broken_links(guide: &str, text: &str) -> (Vec<String>, usize) {
+    let (mut broken, mut checked) = (Vec::new(), 0);
+    let folder = root(guide).parent().unwrap().to_path_buf();
+    let mut in_fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+        }
+        if in_fence {
+            continue;
+        }
+        for target in line.split("](").skip(1) {
+            let target = target.split(')').next().unwrap();
+            if target.starts_with("http") || target.starts_with("mailto:") {
+                continue;
+            }
+            checked += 1;
+            let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let linked = if file.is_empty() {
+                root(guide)
+            } else {
+                folder.join(file)
+            };
+            if !linked.exists() {
+                broken.push(format!("{guide} links to missing {target}"));
+            } else if !anchor.is_empty()
+                && !anchors(&fs::read_to_string(&linked).unwrap())
+                    .iter()
+                    .any(|a| a == anchor)
+            {
+                broken.push(format!(
+                    "{guide} links to {target}, which has no such heading"
+                ));
+            }
+        }
+    }
+    (broken, checked)
+}
+
 #[test]
 fn every_link_and_anchor_in_the_guides_resolves() {
     let mut checked = 0;
     for guide in GUIDES.iter().filter(|g| g.ends_with(".md")) {
-        let text = read(guide);
-        let folder = root(guide).parent().unwrap().to_path_buf();
-        let mut in_fence = false;
-        for line in text.lines() {
-            if line.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-            }
-            if in_fence {
-                continue;
-            }
-            for target in line.split("](").skip(1) {
-                let target = target.split(')').next().unwrap();
-                if target.starts_with("http") || target.starts_with("mailto:") {
-                    continue;
-                }
-                let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
-                let linked = if file.is_empty() {
-                    root(guide)
-                } else {
-                    folder.join(file)
-                };
-                assert!(linked.exists(), "{guide} links to missing {target}");
-                if !anchor.is_empty() {
-                    let found = anchors(&fs::read_to_string(&linked).unwrap());
-                    assert!(
-                        found.iter().any(|a| a == anchor),
-                        "{guide} links to {target}, which has no such heading"
-                    );
-                }
-                checked += 1;
-            }
-        }
+        let (broken, count) = broken_links(guide, &read(guide));
+        assert!(broken.is_empty(), "{broken:?}");
+        checked += count;
     }
     assert!(checked >= 60, "only {checked} links were checked");
+}
+
+// Intent: the drift checks can fail. A mistyped option in a documented stills
+// command and a link to a missing file or heading are both found.
+#[test]
+fn a_mistyped_command_and_a_broken_link_are_caught() {
+    let text = "```sh\ntarget/release/motion-guide stills FILE.mp4 --oot folder\n```\n";
+    let commands = documented_commands(text);
+    assert_eq!(commands.len(), 1);
+    assert!(cli::parse(commands[0].clone()).is_err());
+    let good = documented_commands("`motion-guide stills FILE.mp4 --out folder`");
+    assert!(cli::parse(good[0].clone()).is_ok());
+
+    let (broken, checked) = broken_links(
+        "docs/upstream/README.md",
+        "[a](nowhere.md) [b](../UPSTREAM.md#no-such-heading) [c](../UPSTREAM.md)",
+    );
+    assert_eq!((broken.len(), checked), (2, 3), "{broken:?}");
 }
 
 // Intent: the plan's docs/UPSTREAM.md lists every upstream file, its status

@@ -102,9 +102,7 @@ fn list() -> Result<(Value, String)> {
             "source": format!("films/{file}.rs"),
             "built": false,
         }));
-        text += &format!(
-            "{file:<16} not built yet: run `cargo run --release -- info {file}` to build it\n"
-        );
+        text += &format!("{file:<16} not built yet: run `cargo build --release` to build it\n");
     }
     Ok((
         json!({ "schema": "motion-guide.list.v1", "films": rows }),
@@ -170,18 +168,26 @@ pub fn new_film(root: &Path, name: &str) -> Result<PathBuf> {
     let folder = root.join("films");
     fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{name}.rs"));
+    // The film is written whole to a private file and then linked into place,
+    // so a failed write leaves no half film for the build to compile, and a
+    // film made in the meantime is never replaced.
+    let staged = folder.join(format!(".{name}.rs-new-{}", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&path)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => Error::coded(
-                Code::FilmExists,
-                format!("films/{name}.rs already exists and is never overwritten"),
-            ),
-            _ => Error::from(e),
-        })?;
-    file.write_all(films::template(name).as_bytes())?;
+        .open(&staged)?;
+    let linked = file
+        .write_all(films::template(name).as_bytes())
+        .and_then(|()| fs::hard_link(&staged, &path));
+    let _ = fs::remove_file(&staged);
+    linked.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Error::coded(
+            Code::FilmExists,
+            format!("films/{name}.rs already exists and is never overwritten"),
+        )
+        .hint("Pick another name, or edit that file."),
+        _ => Error::from(e),
+    })?;
     Ok(path)
 }
 
@@ -249,6 +255,9 @@ fn execute(invocation: Invocation) -> Result<()> {
                 let mut text = String::new();
                 for check in &checks {
                     match &check.outcome {
+                        Ok(detail) if check.skipped => {
+                            text += &format!("SKIP  {}: {detail}\n", check.name)
+                        }
                         Ok(detail) => text += &format!("ok    {}: {detail}\n", check.name),
                         Err(error) => {
                             text += &format!(
@@ -286,13 +295,14 @@ fn execute(invocation: Invocation) -> Result<()> {
                     "template": STARTER,
                     "next": [
                         format!("Edit {shown}"),
-                        format!("cargo run --release -- info {name}"),
-                        format!("cargo run --release -- render {name} --shot 1"),
+                        "cargo build --release".to_string(),
+                        format!("target/release/motion-guide info {name}"),
+                        format!("target/release/motion-guide render {name} --shot 1"),
                     ],
                 }),
                 || {
                     format!(
-                        "Created {shown} from the Starter template.\nNext: edit it, then run\n  cargo run --release -- info {name}\n  cargo run --release -- render {name} --shot 1\n"
+                        "Created {shown} from the Starter template.\nNext: edit it, then run\n  cargo build --release\n  target/release/motion-guide info {name}\n  target/release/motion-guide render {name} --shot 1\n"
                     )
                 },
             );
@@ -387,6 +397,30 @@ mod tests {
         let error = new_film(&root, "my-film").unwrap_err();
         assert_eq!(error.code(), Code::FilmExists);
         assert_eq!(fs::read_to_string(&path).unwrap(), "my edits");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Intent: the film appears whole or not at all, and a retry after the
+    // cause is gone succeeds. A folder that cannot be written leaves nothing
+    // the build would pick up.
+    #[test]
+    fn a_failed_new_leaves_no_film_and_the_retry_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("new-retry");
+        fs::create_dir_all(root.join("films")).unwrap();
+        fs::set_permissions(root.join("films"), fs::Permissions::from_mode(0o555)).unwrap();
+        let failed = new_film(&root, "my-film");
+        fs::set_permissions(root.join("films"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(failed.is_err());
+        assert_eq!(fs::read_dir(root.join("films")).unwrap().count(), 0);
+
+        let path = new_film(&root, "my-film").unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("pub fn stage("));
+        let names: Vec<String> = fs::read_dir(root.join("films"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["my-film.rs"]);
         fs::remove_dir_all(root).unwrap();
     }
 

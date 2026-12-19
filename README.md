@@ -18,8 +18,9 @@ You need a Mac with Apple silicon, [Rust](https://rustup.rs) and FFmpeg
 Open Terminal in this folder (type `cd `, drag the folder in, press Return) and run:
 
 ```sh
-cargo run --release -- doctor
-cargo run --release -- render
+cargo build --release
+target/release/motion-guide doctor
+target/release/motion-guide render
 open renders/starter/starter-guide.mp4
 ```
 
@@ -31,14 +32,18 @@ two seconds.
 ## Make your own film
 
 ```sh
-cargo run --release -- new my-film
-cargo run --release -- info my-film
-cargo run --release -- render my-film --shot 1
-cargo run --release -- stills renders/my-film/my-film-guide-shot01.mp4
+target/release/motion-guide new my-film
+cargo build --release
+target/release/motion-guide info my-film
+target/release/motion-guide render my-film --shot 1
+target/release/motion-guide stills FILE.mp4
 ```
 
 `new` copies Starter to `films/my-film.rs`. Edit that file's `stage` function,
-then render one shot at a time. [docs/DIRECTING.md](docs/DIRECTING.md) walks
+run `cargo build --release` again so the program includes your change, then
+render one shot at a time. `render` prints the MP4 it wrote (`mp4` in JSON); give
+that path to `stills` in place of `FILE.mp4`. If `my-film` already exists, pick
+another name. [docs/DIRECTING.md](docs/DIRECTING.md) walks
 through changing a lens; [docs/WORKFLOW.md](docs/WORKFLOW.md) takes a film from
 an idea to a finished video.
 

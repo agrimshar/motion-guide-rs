@@ -3,6 +3,7 @@ pub mod cli;
 pub mod doctor;
 pub mod error;
 pub mod export;
+pub mod film_files;
 pub mod hash;
 pub mod helper;
 pub mod native;
