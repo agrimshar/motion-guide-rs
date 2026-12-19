@@ -79,7 +79,6 @@ pub enum Code {
     SidecarMissing,
     HardLinksUnsupported,
     OutputExists,
-    PassUnavailable,
     FilmExists,
 }
 
@@ -108,7 +107,7 @@ const fn entry(
     }
 }
 
-pub const CATALOG: [Entry; 29] = [
+pub const CATALOG: [Entry; 28] = [
     entry(
         Code::UnknownCommand,
         "usage.unknown-command",
@@ -297,13 +296,6 @@ pub const CATALOG: [Entry; 29] = [
         Class::Refused,
         "The output already exists and is never overwritten.",
         "Choose another `--out`, or leave `--out` off to get the next free take.",
-    ),
-    entry(
-        Code::PassUnavailable,
-        "refused.pass-unavailable",
-        Class::Refused,
-        "The clean, wire, depth and ids passes are not drawn yet.",
-        "Use the guide pass, which is the default.",
     ),
     entry(
         Code::FilmExists,

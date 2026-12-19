@@ -31,6 +31,15 @@ two seconds.
 
 Agents and scripts that read `--json` build once and run the binary instead; see [AGENTS.md](AGENTS.md).
 
+## Sample films
+
+| Film | Scene |
+| --- | --- |
+| `starter` | A ball crosses a row of posts in two shots. |
+| `alpine` | An air racer banks over a mountain valley in one five-second shot. |
+
+Render Alpine with `cargo run --release -- render alpine`. The `--pass` option selects guide, clean, wire, depth or ids.
+
 ## Make your own film
 
 ```sh
@@ -70,9 +79,7 @@ guessing.
 
 ## What is not here yet
 
-The clean, wire, depth and ids passes and upstream's Alpine film are not drawn
-yet; asking for a pass says so and exits 6. Windows and Intel Macs are not
-supported.
+Windows and Intel Macs are not supported.
 
 ## Checks
 

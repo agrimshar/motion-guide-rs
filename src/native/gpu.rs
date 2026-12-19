@@ -1,5 +1,5 @@
-//! Offscreen wgpu renderer for the guide pass: sky, then shadows, then the
-//! lit scene into an RGBA8 target without sRGB conversion, read back through
+//! Offscreen wgpu renderer: sky, optional shadows and scene into an RGBA8
+//! target without sRGB conversion, read back through
 //! 256-byte-aligned buffers and packed to RGB24.
 
 use super::scene::{Camera, HEIGHT, Scene, Triangle, WIDTH};
@@ -278,10 +278,15 @@ impl Renderer {
 
     /// Queue one frame's drawing and its copy into readback `slot`.
     pub fn submit(&mut self, scene: &Scene, slot: usize) -> Result<()> {
-        let camera = scene
+        self.submit_layer(scene, slot, 0)
+    }
+
+    pub fn submit_layer(&mut self, scene: &Scene, slot: usize, layer: u32) -> Result<()> {
+        let mut camera = scene
             .camera_uniform()
             .map_err(|reason| Error::coded(Code::InvalidCamera, reason))?;
-        let shadows = camera.sun[3] > 0.0;
+        camera.settings[0] = layer;
+        let shadows = camera.sun[3] > 0.0 && layer == 0;
         let count = scene.triangles.len() as u64;
         self.reserve(count)?;
         self.queue

@@ -35,7 +35,15 @@ fn the_reference_picture_matches_its_capture_record() {
         record.contains("M5 Max"),
         "the capture record names no device"
     );
-    for picture in ["starter-guide-192x108.png", "toolkit-guide-192x108.png"] {
+    for picture in [
+        "starter-guide-192x108.png",
+        "toolkit-guide-192x108.png",
+        "alpine-guide-192x108.png",
+        "alpine-clean-192x108.png",
+        "alpine-wire-192x108.png",
+        "alpine-depth-192x108.png",
+        "alpine-ids-192x108.png",
+    ] {
         let digest = common::sha256(&data.join(picture));
         assert!(
             record.contains(&format!("`{digest}`")),

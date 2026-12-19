@@ -1,4 +1,4 @@
-// WGSL port of the guide pass of upstream's preview.metal. The uniform and the
+// WGSL port of upstream's preview.metal passes. The uniform and the
 // triangle layout match scene.rs: Camera is 128 bytes, Triangle is 44.
 
 struct Camera {
@@ -25,6 +25,7 @@ struct Vertex {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) rgb: vec3<f32>,
     @location(1) @interpolate(flat) group: u32,
+    @location(2) @interpolate(linear) weights: vec3<f32>,
 }
 
 @vertex
@@ -34,6 +35,8 @@ fn background_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) ve
 
 @fragment
 fn background_pixel(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    if c.settings.x == 1u { return vec4<f32>(0.043, 0.064, 0.081, 1.0); }
+    if c.settings.x > 1u { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
     let pixel = p.xy - 0.5 - 0.5 * vec2<f32>(c.horizon.w, c.zenith.w);
     let altitude = c.forward.y + (c.horizontal.y * pixel.x - c.vertical.y * pixel.y) / c.horizontal.w;
     return vec4<f32>(floor(mix(c.horizon.rgb, c.zenith.rgb, saturate(altitude * 1.8))) / 255.0, 1.0);
@@ -65,6 +68,7 @@ fn scene_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let p = select(select(d, b, corner == 1u), a, corner == 0u);
     let g = tri.group;
     var v: Vertex;
+    v.weights = select(select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), corner == 1u), vec3<f32>(1.0, 0.0, 0.0), corner == 0u);
     if c.settings.y != 0u {
         v.group = 0u;
         v.rgb = vec3<f32>(74.0, 73.0, 76.0);
@@ -88,9 +92,36 @@ fn scene_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return v;
 }
 
+fn label_color(g: u32) -> vec3<f32> {
+    if g == 0u || g == 11u { return vec3<f32>(0.0); }
+    if g == 1u { return vec3<f32>(0.10, 0.15, 0.2); }
+    if g == 2u || g == 3u { return vec3<f32>(0.86, 0.28, 0.17); }
+    if g >= 4u && g <= 7u { return vec3<f32>(1.0, 0.795, 0.425); }
+    if g == 8u { return vec3<f32>(0.16, 0.85, 0.83); }
+    if g == 9u { return vec3<f32>(0.18, 0.47, 0.74); }
+    if g == 10u || g == 14u { return vec3<f32>(0.51, 0.30, 0.64); }
+    if g == 12u { return vec3<f32>(0.32, 0.58, 0.67); }
+    return vec3<f32>(0.94, 0.46, 0.13);
+}
+
 @fragment
 fn scene_pixel(v: Vertex) -> @location(0) vec4<f32> {
     let z = c.forward.w / max(v.position.z, 1.0e-12);
+    if c.settings.x == 1u {
+        let edges = v.weights / max(fwidth(v.weights), vec3<f32>(0.000001));
+        let d = min(edges.x, min(edges.y, edges.z));
+        let actor = v.group >= 2u && v.group <= 9u;
+        let fade = 1.0 - 0.94 * smoothstep(1.5, 6.0, z / c.origin.w);
+        let strength = (1.0 - smoothstep(0.10, select(0.72, 1.15, actor), d)) * fade;
+        let ink = mix(vec3<f32>(0.025, 0.049, 0.059), vec3<f32>(0.063, 0.109, 0.125), saturate(v.rgb.r / 235.0));
+        let lines = select(vec3<f32>(0.28, 0.46, 0.53), mix(label_color(v.group), vec3<f32>(0.93, 0.96, 1.0), 0.47), actor);
+        return vec4<f32>(mix(ink, lines, select(0.58, 0.87, actor) * strength), 1.0);
+    }
+    if c.settings.x == 2u {
+        let value = 1.0 / (1.0 + pow(abs(z / (c.origin.w * 1.07)), 2.4));
+        return vec4<f32>(vec3<f32>(value), 1.0);
+    }
+    if c.settings.x == 3u { return vec4<f32>(label_color(v.group), 1.0); }
     var haze = z / (z + c.vertical.w);
     haze = haze * haze * (2.0 - haze);
     if v.group == 0u {

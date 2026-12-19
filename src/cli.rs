@@ -143,9 +143,9 @@ FILM defaults to starter.
 Options:
   --shot N               One shot, counting from 1
   --start F --frames N   Frames F..F+N, counting from 0 (either may be omitted)
-  --pass NAME            guide (default); clean, wire, depth and ids are not drawn yet
+  --pass NAME            guide (default), clean, wire, depth or ids
   --out FILE.mp4         Destination; an existing file is refused.
-                         Default renders/FILM/FILM-guide[-suffix][-takeN].mp4,
+                         Default renders/FILM/FILM-PASS[-suffix][-takeN].mp4,
                          taking the next free take
   --json                 Print one JSON object on stdout when the export is done
 ";
@@ -255,10 +255,8 @@ fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<()> {
     }
 }
 
-/// Which pass the user named. The four extra passes are refused here so the
-/// reason never depends on FFmpeg, the film or the output path.
 fn pass_named(text: &str) -> Result<Pass> {
-    let pass: Pass = text.parse().map_err(|_: Error| {
+    text.parse().map_err(|_: Error| {
         with_suggestion(
             Code::BadPass,
             format!("Unknown pass {text:?}"),
@@ -266,17 +264,7 @@ fn pass_named(text: &str) -> Result<Pass> {
             ["guide", "clean", "wire", "depth", "ids"],
             |name| format!("Use `--pass {name}`."),
         )
-    })?;
-    match pass {
-        Pass::Guide => Ok(pass),
-        other => Err(Error::coded(
-            Code::PassUnavailable,
-            format!(
-                "The {} pass is not available yet; only the guide pass is drawn",
-                other.name()
-            ),
-        )),
-    }
+    })
 }
 
 fn options_of(command: &str) -> &'static [&'static str] {
@@ -635,21 +623,12 @@ mod tests {
         }
     }
 
-    // Intent: the four passes that are not drawn yet are refused by the
-    // parser, so the reason never depends on FFmpeg or the output path.
+    // Intent: the approved port exposes all five passes through the CLI.
     #[test]
-    fn passes_that_are_not_drawn_yet_are_refused_with_the_reason() {
-        for pass in ["clean", "wire", "depth", "ids"] {
-            let error = parse_line(&format!("render --pass {pass}")).unwrap_err();
-            assert_eq!(error.code(), Code::PassUnavailable);
-            assert!(
-                error
-                    .to_string()
-                    .contains(&format!("The {pass} pass is not available yet")),
-                "{error}"
-            );
+    fn all_render_passes_are_accepted() {
+        for pass in ["guide", "clean", "wire", "depth", "ids"] {
+            assert!(parse_line(&format!("render --pass {pass}")).is_ok());
         }
-        assert!(parse_line("render --pass guide").is_ok());
     }
 
     // Intent: help is reachable as `help`, `COMMAND --help`, `help COMMAND`

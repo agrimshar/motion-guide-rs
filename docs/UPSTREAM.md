@@ -28,7 +28,7 @@ This project ports [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guid
 | [`WORKFLOW.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/WORKFLOW.md) | adapted | [`docs/WORKFLOW.md`](WORKFLOW.md): commands changed, advice kept |
 | [`docs/DIRECTING.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/docs/DIRECTING.md) | adapted | [`docs/DIRECTING.md`](DIRECTING.md): rewritten for Rust film files |
 | [`docs/SETUP.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/docs/SETUP.md) | adapted | [`docs/SETUP.md`](SETUP.md): Apple Silicon only, Rust and FFmpeg |
-| [`docs/assets/alpine.webp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/docs/assets/alpine.webp) | not carried | Picture of the Alpine film, which is not ported yet |
+| [`docs/assets/alpine.webp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/docs/assets/alpine.webp) | not carried | Upstream's Alpine banner picture |
 | [`doctor.py`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/doctor.py) | replaced | `motion-guide doctor`, in [`src/doctor.rs`](../src/doctor.rs) |
 | [`engine/api.hpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/engine/api.hpp) | not carried | C++ interface between the launcher and the renderer; the Rust renderer needs none |
 | [`engine/compile.cmd`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/engine/compile.cmd) | not carried | Windows C++ build script; `cargo` builds the Rust program |
@@ -39,7 +39,7 @@ This project ports [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guid
 | [`engine/preview.metal`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/engine/preview.metal) | replaced | [`src/native/shader.wgsl`](../src/native/shader.wgsl), a WGSL port of the shader |
 | [`engine/renderer.cpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/engine/renderer.cpp) | replaced | Frame loop and export in [`src/native/mod.rs`](../src/native/mod.rs) and [`src/export.rs`](../src/export.rs) |
 | [`engine/scene.hpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/engine/scene.hpp) | replaced | The scene toolkit in [`src/native/scene.rs`](../src/native/scene.rs) |
-| [`films/alpine/film.cpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/films/alpine/film.cpp) | not ported yet | The Alpine film; the toolkit it needs is built, the film is not |
+| [`films/alpine/film.cpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/films/alpine/film.cpp) | ported | [`films/alpine.rs`](../films/alpine.rs), held to upstream's frames by the parity gate |
 | [`films/starter/film.cpp`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/films/starter/film.cpp) | ported | [`src/native/starter.rs`](../src/native/starter.rs), held to upstream's frames by the parity gate |
 | [`guide.py`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/guide.py) | replaced | The `motion-guide` command line, in [`src/cli.rs`](../src/cli.rs) and [`src/app.rs`](../src/app.rs) |
 | [`mac_guide.py`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/mac_guide.py) | replaced | The same command line |
@@ -55,7 +55,7 @@ This project ports [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guid
 | `python guide.py --new NAME` | `cargo run --release -- new NAME` |
 | `python guide.py FILM --shot N` | `cargo run --release -- render FILM --shot N` |
 | `python guide.py FILM --start F --frames N` | `cargo run --release -- render FILM --start F --frames N` |
-| `python guide.py FILM --pass wire` | Not drawn yet |
+| `python guide.py FILM --pass wire` | `cargo run --release -- render FILM --pass wire` |
 | `python tests/starter.py` | `cargo test` |
 
 Two behaviours differ on purpose. Upstream replaces a default output when you render the same selection again; here the next render is named `-take2`, so no take is lost. And `beat.shot` counts shots from 1 here, where upstream's `t.shot` counts from 0.

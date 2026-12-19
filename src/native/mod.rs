@@ -1,8 +1,7 @@
 //! Native rendering: scenes in Rust, drawn by wgpu on Metal with WGSL.
 //! It speaks the helper protocol the exporter launches:
 //! `native-frames FILM` prints the shot table; `native-frames FILM FIRST COUNT
-//! PASS CLEAN` writes that many packed RGB24 frames to stdout. Only the guide
-//! pass exists natively.
+//! PASS CLEAN` writes that many packed RGB24 frames to stdout.
 
 pub mod films;
 pub mod gpu;
@@ -49,7 +48,14 @@ pub fn sample_with(
 
 /// Render `count` frames from `first` to `out`, with a few in flight. A scene
 /// that cannot be drawn is reported with its frame and shot.
-pub fn render(def: &FilmDef, first: u32, count: u32, out: &mut impl Write) -> Result<()> {
+pub fn render(
+    def: &FilmDef,
+    first: u32,
+    count: u32,
+    layer: u32,
+    clean: bool,
+    out: &mut impl Write,
+) -> Result<()> {
     let film = def.film()?;
     let mut renderer = gpu::Renderer::new()?;
     eprintln!("Hardware adapter: {}", renderer.adapter);
@@ -61,18 +67,20 @@ pub fn render(def: &FilmDef, first: u32, count: u32, out: &mut impl Write) -> Re
         }
         let slot = i as usize % gpu::RING_SIZE;
         let frame = first + i;
-        let scene = sample(def, &film, frame)?;
-        renderer.submit(&scene, slot).map_err(|error| {
-            if error.class() != Class::Scene {
-                return error;
-            }
-            let shot = film.beat(frame).map_or(0, |beat| beat.shot);
-            Error::coded(
-                error.code(),
-                format!("{} frame {frame}, shot {shot}: {error}", def.name),
-            )
-            .at(SceneSpot { frame, shot })
-        })?;
+        let scene = sample_with(&film, frame, clean, def.stage)?;
+        renderer
+            .submit_layer(&scene, slot, layer)
+            .map_err(|error| {
+                if error.class() != Class::Scene {
+                    return error;
+                }
+                let shot = film.beat(frame).map_or(0, |beat| beat.shot);
+                Error::coded(
+                    error.code(),
+                    format!("{} frame {frame}, shot {shot}: {error}", def.name),
+                )
+                .at(SceneSpot { frame, shot })
+            })?;
         pending.push_back(slot);
     }
     for slot in pending {
@@ -104,17 +112,22 @@ pub fn run(args: &[String]) -> Result<()> {
             .map_err(|_| Error::new(format!("Not a whole number: {text}")))
     };
     let (first, count) = (number(first)?, number(count)?);
-    if (number(pass)?, number(clean)?) != (0, 0) {
-        return Err(Error::coded(
-            Code::PassUnavailable,
-            "Only the guide pass is drawn so far; the clean, wire, depth and ids passes are not available yet",
-        ));
+    let (layer, clean) = (number(pass)?, number(clean)?);
+    if layer > 3 || clean > 1 || (layer != 0 && clean != 0) {
+        return Err(Error::coded(Code::BadPass, "Check pass and clean flag"));
     }
     let total = film.total_frames();
     if first >= total || count < 1 || count > total - first {
         return Err(Error::coded(Code::BadRange, "Check frame range and pass"));
     }
-    render(&def, first, count, &mut io::stdout().lock())
+    render(
+        &def,
+        first,
+        count,
+        layer,
+        clean != 0,
+        &mut io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]

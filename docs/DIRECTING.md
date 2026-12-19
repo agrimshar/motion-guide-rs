@@ -58,7 +58,17 @@ Shots start at **1**. Frames start at **0**. The five-frame preview above covers
 
 ## Passes
 
-Only the `guide` pass, the shaded view, is drawn. The clean, wire, depth and ids passes are not drawn yet; `--pass wire` exits with `refused.pass-unavailable`.
+Use `--pass NAME` on `render` to select a view. Every film can use each pass.
+
+| Pass | What it shows |
+| --- | --- |
+| `guide` | The shaded scene, including eligible shadows. |
+| `clean` | The shaded scene with subjects omitted where the film honors `scene.empty`. |
+| `wire` | Triangle edges and group colors. |
+| `depth` | Distance from the camera as grayscale. |
+| `ids` | Object groups in distinct colors. |
+
+For example, `cargo run --release -- render alpine --pass wire` exports the wire view.
 
 ## Read the Rust
 

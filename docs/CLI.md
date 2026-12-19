@@ -91,9 +91,9 @@ FILM defaults to starter.
 Options:
   --shot N               One shot, counting from 1
   --start F --frames N   Frames F..F+N, counting from 0 (either may be omitted)
-  --pass NAME            guide (default); clean, wire, depth and ids are not drawn yet
+  --pass NAME            guide (default), clean, wire, depth or ids
   --out FILE.mp4         Destination; an existing file is refused.
-                         Default renders/FILM/FILM-guide[-suffix][-takeN].mp4,
+                         Default renders/FILM/FILM-PASS[-suffix][-takeN].mp4,
                          taking the next free take
   --json                 Print one JSON object on stdout when the export is done
 ```
@@ -251,9 +251,6 @@ refused (exit 6)
   refused.output-exists
     The output already exists and is never overwritten.
     next: Choose another `--out`, or leave `--out` off to get the next free take.
-  refused.pass-unavailable
-    The clean, wire, depth and ids passes are not drawn yet.
-    next: Use the guide pass, which is the default.
   refused.film-exists
     A film with that name exists, or the name belongs to Starter.
     next: Choose another name, or edit the existing film file.

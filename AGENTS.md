@@ -32,7 +32,7 @@ Every failure exits non-zero, prints a stable code and a next step, and with `--
 | 3 | setup | A tool, GPU or folder is missing. Ask the user before installing anything; the hint names the install step |
 | 4 | scene | A film cannot be drawn. The error has `frame` and `shot`; fix the camera in that film at that frame |
 | 5 | render | Rendering, encoding or verification failed. Nothing was kept. Run `doctor`, then retry |
-| 6 | refused | The request was declined to protect a file, or asks for a pass not drawn yet. Pick another name or drop the option |
+| 6 | refused | The request was declined to protect a file. Pick another name |
 
 `target/release/motion-guide help errors` prints the whole table. Commands in a `next:` hint are written `motion-guide COMMAND`; run them as `target/release/motion-guide COMMAND`.
 
@@ -41,7 +41,7 @@ Every failure exits non-zero, prints a stable code and a next step, and with `--
 - Shots count from 1. Frames count from 0. Use `--shot N` or a `--start`/`--frames` range, not both.
 - Default output names take the next free `-takeN`, so repeating a render never fails and never overwrites. Give `--out` only when you need a fixed name; an existing `--out` is refused.
 - Edit only `films/NAME.rs`. Never edit `src/native/starter.rs`: it is pinned to upstream by the parity gate. `new` copies it for you.
-- The clean, wire, depth and ids passes are not drawn yet. Use the default guide pass.
+- Use `--pass NAME` with `clean`, `wire`, `depth` or `ids` to inspect a film; the default is `guide`.
 - Check a render by running `stills FILE.mp4` and looking at the PNGs it writes. Only a verified MP4 is accepted.
 - Stop before any cloud or paid video-generation step and ask the user.
 
@@ -61,6 +61,7 @@ It needs FFmpeg 6 or later on `PATH` (run `doctor`) and a Metal Mac, and fails r
 | --- | --- |
 | `starter_journey.rs`, `parity_gate.rs` | Starter against references recorded from upstream's renderer |
 | `toolkit_journey.rs` | The scene toolkit against upstream references |
+| `alpine_journey.rs` | Alpine and all passes against upstream references, plus Starter pass selection |
 | `export_pipeline.rs`, `native_export.rs` | Forced failures, cleanup and refusals |
 | `docs.rs` | Documented commands parse, help equals docs/CLI.md, error codes match, links resolve, upstream coverage |
 | `journeys.rs` | A person's and an agent's journey from `doctor` to a verified export, in a temporary copy |

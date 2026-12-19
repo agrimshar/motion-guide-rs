@@ -65,3 +65,27 @@ Upstream's own `SHA256SUMS.txt` at the same commit, byte for byte: the
 SHA-256 of each of its files. `docs/upstream/` must hold `WHITEOUT.md` and
 `BENCHMARK.md` word for word, and the root `LICENSE` is upstream's complete MIT
 license; `docs/UPSTREAM.md` must have a row for every file listed.
+
+## Alpine pass references
+
+`alpine-{guide,clean,wire,depth,ids}-192x108.png` each contain all 120
+frames of Alpine's single shot, in an 8 by 15 grid. They were captured from
+upstream commit `59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d` on Apple M5 Max
+using the upstream Metal renderer. Its executable SHA-256 was
+`d720c6926563351336634ea75653c7fdabefa26055413d6719f7922ae500d756`, and
+its renderer object was
+`ea734e178b8d4e0f7e29e868b454c30a409f28b28df4362b0a3cb21a097d6053`.
+The upstream source and executable were built outside this repository.
+
+The executable emitted packed RGB24 for `0 120 0 0`, `0 120 0 1`,
+`0 120 1 0`, `0 120 2 0` and `0 120 3 0`. FFmpeg 6.0 encoded each with
+libx264, preset fast, CRF 14 and BT.709 tags, then decoded, area-downscaled
+and tiled each sequence exactly as described for Starter above.
+
+| Pass | SHA-256 |
+| --- | --- |
+| guide | `9ced618e13d0a6265f737a12dce93b6cf92fb0641f077a507bf14812d221df4b` |
+| clean | `454ba674647e759e4a5414de646ae31d0dfabbca1f7fcf1a0fa8e5c7830e227b` |
+| wire | `912edbddce60d1c75fd8ab728be87e64057eed0e082fb4354b708dc5b2c3e9c5` |
+| depth | `672fb72fbdec8daad5a5932912a973cacfa206d13a446abb62b79699cff6927d` |
+| ids | `405f1e4fd73f7d7a364712d129e84f1a4a0369e6e05d5f5d6630c9b9eef2e6dd` |
