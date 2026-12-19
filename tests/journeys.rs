@@ -38,9 +38,8 @@ fn a_person_goes_from_doctor_to_a_verified_export() {
     require_ffmpeg();
     let dir = TempDir::new("journey-person");
     let project = copy_project(&dir);
-    let bin = build(&project);
 
-    let doctor = run(&bin, &project, &["doctor"]);
+    let doctor = cargo_run(&project, &["doctor"]);
     assert!(doctor.status.success(), "{}", stdout(&doctor));
     assert_eq!(
         stdout(&doctor).matches("\nok ").count() + 1,
@@ -48,34 +47,34 @@ fn a_person_goes_from_doctor_to_a_verified_export() {
         "{}",
         stdout(&doctor)
     );
-    assert!(stdout(&run(&bin, &project, &["list"])).starts_with("starter "));
+    assert!(stdout(&cargo_run(&project, &["list"])).starts_with("starter "));
 
-    let created = run(&bin, &project, &["new", "my-film"]);
+    let created = cargo_run(&project, &["new", "my-film"]);
     assert!(created.status.success(), "{}", stderr(&created));
     assert!(stdout(&created).contains("Created films/my-film.rs"));
-    let again = run(&bin, &project, &["new", "my-film"]);
+    let again = cargo_run(&project, &["new", "my-film"]);
     assert_eq!(again.status.code(), Some(6), "{}", stderr(&again));
-    assert!(stderr(&again).starts_with("error[refused.film-exists]"));
+    assert!(stderr(&again).contains("error[refused.film-exists]"));
 
+    // No separate build: `cargo run` finds the new film and the edit itself.
     lengthen_the_lens(&project);
-    let bin = build(&project);
-    let list = stdout(&run(&bin, &project, &["list"]));
+    let list = stdout(&cargo_run(&project, &["list"]));
     assert!(
         list.contains("my-film") && list.contains("films/my-film.rs"),
         "{list}"
     );
-    let info = stdout(&run(&bin, &project, &["info", "my-film"]));
+    let info = stdout(&cargo_run(&project, &["info", "my-film"]));
     assert!(
         info.starts_with("my-film 24 fps, 96 frames, 4.000 s"),
         "{info}"
     );
 
-    let shot = run(&bin, &project, &["render", "my-film", "--shot", "1"]);
+    let shot = cargo_run(&project, &["render", "my-film", "--shot", "1"]);
     assert!(shot.status.success(), "{}", stderr(&shot));
     let first = project.join("renders/my-film/my-film-guide-shot01.mp4");
     assert!(first.is_file() && first.with_extension("json").is_file());
     // The same selection again keeps the first take.
-    let second = run(&bin, &project, &["render", "my-film", "--shot", "1"]);
+    let second = cargo_run(&project, &["render", "my-film", "--shot", "1"]);
     assert!(second.status.success(), "{}", stderr(&second));
     assert!(
         project
@@ -91,23 +90,19 @@ fn a_person_goes_from_doctor_to_a_verified_export() {
     );
 
     // Shot 2 of the custom film, as docs/DIRECTING.md shows it.
-    let second_shot = run(&bin, &project, &["render", "my-film", "--shot", "2"]);
+    let second_shot = cargo_run(&project, &["render", "my-film", "--shot", "2"]);
     assert!(second_shot.status.success(), "{}", stderr(&second_shot));
     parity::assert_stream(
         &project.join("renders/my-film/my-film-guide-shot02.mp4"),
         48,
     );
 
-    let full = run(&bin, &project, &["render", "my-film"]);
+    let full = cargo_run(&project, &["render", "my-film"]);
     assert!(full.status.success(), "{}", stderr(&full));
     let mp4 = project.join("renders/my-film/my-film-guide.mp4");
     parity::assert_stream(&mp4, 96);
 
-    let stills = run(
-        &bin,
-        &project,
-        &["stills", "renders/my-film/my-film-guide.mp4"],
-    );
+    let stills = cargo_run(&project, &["stills", "renders/my-film/my-film-guide.mp4"]);
     assert!(stills.status.success(), "{}", stderr(&stills));
     let folder = project.join("renders/my-film/my-film-guide-stills");
     assert_eq!(
@@ -136,8 +131,7 @@ fn a_person_goes_from_doctor_to_a_verified_export() {
         assert!(worst < 0.5, "{name} differs from its MP4 frame by {worst}");
     }
     // The 50 mm lens fills more of the frame than Starter's 34 mm does.
-    let starter = run(
-        &bin,
+    let starter = cargo_run(
         &project,
         &["render", "--shot", "1", "--out", "renders/starter-wide.mp4"],
     );

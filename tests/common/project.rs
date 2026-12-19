@@ -61,13 +61,13 @@ fn cargo_build(project: &Path, target: &Path) {
     );
 }
 
-/// Build the copy in release mode and return a private copy of the binary.
+/// The copy's own target folder, cloned from a base that already holds the
+/// dependencies.
 ///
-/// Every copy builds into its own target folder, cloned from a base that
-/// already holds the dependencies. Copies of one project share a Cargo
-/// package identity, so a shared folder would also share the build script's
-/// output and one copy would run another's films.
-pub fn build(project: &Path) -> PathBuf {
+/// Copies of one project share a Cargo package identity, so a shared folder
+/// would also share the build script's output and one copy would run
+/// another's films.
+fn prepare_target(project: &Path) -> PathBuf {
     let _held = BUILD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -86,10 +86,30 @@ pub fn build(project: &Path) -> PathBuf {
             .unwrap();
         assert!(cloned.success(), "cannot clone the dependency build");
     }
+    target
+}
+
+/// Build the copy in release mode and return a private copy of the binary.
+pub fn build(project: &Path) -> PathBuf {
+    let target = prepare_target(project);
     cargo_build(project, &target);
     let binary = project.join("motion-guide-under-test");
     fs::copy(target.join("release/motion-guide"), &binary).unwrap();
     binary
+}
+
+/// Run a command the way the guides tell a person to: `cargo run --release --`
+/// from the project folder, which builds anything that changed first.
+pub fn cargo_run(project: &Path, args: &[&str]) -> Output {
+    let target = prepare_target(project);
+    Command::new("cargo")
+        .args(["run", "--release", "--locked", "--quiet", "--target-dir"])
+        .arg(target)
+        .arg("--")
+        .args(args)
+        .current_dir(project)
+        .output()
+        .unwrap()
 }
 
 /// Run the binary from the project folder, as a person's terminal would.
