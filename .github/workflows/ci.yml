@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
 
       - name: Install FFmpeg
         run: brew install ffmpeg
@@ -30,7 +32,6 @@ jobs:
         run: cargo build --release
 
       - name: Probe Metal adapter
-        continue-on-error: true
         run: target/release/motion-guide doctor --json
 
       - name: Run full test suite
