@@ -48,6 +48,8 @@ pub struct Beat {
     pub local_seconds: f64,
     /// local / max(1, length - 1): 0 on a shot's first frame, 1 on its last.
     pub progress: f64,
+    /// Whether the guide pass projects shadows onto the ground.
+    pub shadows: bool,
 }
 
 /// What the caller asked for, before it is checked against a film.
@@ -120,6 +122,7 @@ impl Film {
             seconds: f64::from(frame) / fps,
             local_seconds: f64::from(local) / fps,
             progress: f64::from(local) / f64::from((shot.frames - 1).max(1)),
+            shadows: true,
         })
     }
 

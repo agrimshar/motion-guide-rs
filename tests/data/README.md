@@ -39,6 +39,26 @@ The SHA-256 of the committed picture is
 `a2ee88f135bdf64b92b1eabbf8e60fc37940a605c62ced929d3c579af4f71d7d`. A picture drawn by the Rust renderer would not
 carry this record, and changing the picture without updating it fails that test.
 
+## `toolkit-guide-192x108.png`
+
+Three guide frames of the scene in `tests/toolkit_journey.rs`, tiled left to
+right: shadows on, shadows off, and an empty scene. They were captured from
+upstream commit `59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d` using its Metal
+renderer on an Apple Silicon Mac. The scratch film used the same camera,
+geometry, groups and colors as the Rust test scene; its source SHA-256 was
+`fa26ddb558757e6a328cd53850793a599a7a156af2c1473520f3ba2c020fbc24`.
+The upstream executable SHA-256 was
+`c47250fb9a652829a3acfd781a2809798884af74d1fb0a35ce69e0d04ada523a`;
+the renderer object was
+`ea734e178b8d4e0f7e29e868b454c30a409f28b28df4362b0a3cb21a097d6053`.
+
+The executable ran with `0 2 0 0` and `2 1 0 1`, producing three RGB24
+1920 x 1080 frames. FFmpeg 6.0 downscaled them directly to 192 x 108 with
+`scale=192:108:flags=area+accurate_rnd+full_chroma_int` and tiled them 3 x 1.
+The resulting PNG SHA-256 is
+`96f14eb5504cbdb296adced9bb7b0b3b652c59b2715ae91383bc08b427536761`.
+The scratch upstream source and renderer are not part of this repository.
+
 ## `upstream-docs.sha256`
 
 The SHA-256 values upstream publishes in its `SHA256SUMS.txt` at the same

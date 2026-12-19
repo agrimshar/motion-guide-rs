@@ -26,11 +26,25 @@ pub fn film() -> Film {
 
 /// The scene of one global frame.
 pub fn sample(film: &Film, frame: u32) -> Result<Scene> {
-    let beat = film
+    sample_with(film, frame, false, starter::stage)
+}
+
+/// Sample a film stage with upstream's empty-scene and per-beat shadow switches.
+pub fn sample_with(
+    film: &Film,
+    frame: u32,
+    empty: bool,
+    stage: impl FnOnce(&mut Scene, &mut crate::timing::Beat),
+) -> Result<Scene> {
+    let mut beat = film
         .beat(frame)
         .ok_or_else(|| Error::new(format!("Frame {frame} is outside the film")))?;
-    let mut scene = Scene::default();
-    starter::stage(&mut scene, &beat);
+    let mut scene = Scene {
+        empty,
+        ..Scene::default()
+    };
+    stage(&mut scene, &mut beat);
+    scene.shadows = beat.shadows;
     Ok(scene)
 }
 

@@ -18,7 +18,7 @@ pub fn table() -> String {
     text
 }
 
-pub fn stage(scene: &mut Scene, beat: &Beat) {
+pub fn stage(scene: &mut Scene, beat: &mut Beat) {
     let x = -4.8 + 2.4 * beat.seconds; // 2.4 metres per second
     let phase = (beat.seconds % 0.8) / 0.8;
     let centre = v(x, 0.48 + 3.136 * phase * (1.0 - phase), 0.0);
@@ -45,6 +45,9 @@ pub fn stage(scene: &mut Scene, beat: &Beat) {
             v(0.35, 3.0, 0.3),
             0x557282,
         );
+    }
+    if scene.empty {
+        return;
     }
     scene.group = LEAD;
     scene.ball(

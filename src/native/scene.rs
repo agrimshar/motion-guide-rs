@@ -16,7 +16,18 @@ pub const fn v(x: f64, y: f64, z: f64) -> V {
     V { x, y, z }
 }
 
+pub const X: V = v(1.0, 0.0, 0.0);
 pub const Y: V = v(0.0, 1.0, 0.0);
+pub const Z: V = v(0.0, 0.0, 1.0);
+pub const O: V = v(0.0, 0.0, 0.0);
+
+pub fn rgb(color: u32) -> V {
+    v(
+        f64::from((color >> 16) & 255),
+        f64::from((color >> 8) & 255),
+        f64::from(color & 255),
+    )
+}
 
 impl Add for V {
     type Output = V;
@@ -76,6 +87,28 @@ pub fn mix(a: V, b: V, t: f64) -> V {
     a + (b - a) * t
 }
 
+pub fn mix_scalar(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+pub fn sat(x: f64) -> f64 {
+    x.clamp(0.0, 1.0)
+}
+
+pub fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let x = sat((x - a) / (b - a));
+    x * x * (3.0 - 2.0 * x)
+}
+
+pub fn noise(mut i: u32) -> f64 {
+    i ^= i >> 16;
+    i = i.wrapping_mul(0x7feb352d);
+    i ^= i >> 15;
+    i = i.wrapping_mul(0x846ca68b);
+    i ^= i >> 16;
+    f64::from(i) / 4294967296.0
+}
+
 /// A rotation, as the three images of the axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Basis {
@@ -101,6 +134,22 @@ impl Basis {
             y: self.apply(b.y),
             z: self.apply(b.z),
         }
+    }
+}
+
+pub fn rx(a: f64) -> Basis {
+    Basis {
+        x: v(1.0, 0.0, 0.0),
+        y: v(0.0, a.cos(), a.sin()),
+        z: v(0.0, -a.sin(), a.cos()),
+    }
+}
+
+pub fn ry(a: f64) -> Basis {
+    Basis {
+        x: v(a.cos(), 0.0, -a.sin()),
+        y: v(0.0, 1.0, 0.0),
+        z: v(a.sin(), 0.0, a.cos()),
     }
 }
 
@@ -141,7 +190,12 @@ impl Frame {
 /// ground, backdrop and effects) differently when it casts shadows.
 pub const GROUND: u32 = 0;
 pub const SET: u32 = 1;
+pub const PROP: u32 = 2;
 pub const LEAD: u32 = 4;
+pub const SECOND: u32 = 8;
+pub const CROWD: u32 = 9;
+pub const FX: u32 = 10;
+pub const BACKDROP: u32 = 11;
 
 /// One triangle exactly as the shader reads it: 44 bytes, packed corners.
 #[repr(C)]
@@ -172,6 +226,10 @@ pub struct Scene {
     pub low: V,
     pub sun: V,
     pub group: u32,
+    /// A stage may omit its animated subjects for an empty scene.
+    pub empty: bool,
+    /// Copied from the sampled beat before the scene is rendered.
+    pub shadows: bool,
 }
 
 impl Default for Scene {
@@ -187,15 +245,23 @@ impl Default for Scene {
             low: v(232.0, 225.0, 206.0),
             sun: v(0.65, 0.83, 0.42),
             group: GROUND,
+            empty: false,
+            shadows: true,
         }
     }
 }
 
 impl Scene {
     pub fn camera(&mut self, cam: V, look: V, lens: f64) {
+        self.camera_with_roll(cam, look, lens, 0.0);
+    }
+
+    /// Set the camera and roll in radians; `camera` uses zero roll.
+    pub fn camera_with_roll(&mut self, cam: V, look: V, lens: f64, roll: f64) {
         self.cam = cam;
         self.look = look;
         self.lens = lens;
+        self.roll = roll;
     }
 
     pub fn tri(&mut self, a: V, b: V, c: V, color: u32) {
@@ -215,10 +281,20 @@ impl Scene {
 
     /// A box of width, height and depth `whd` centred on `p` in frame `t`.
     pub fn cuboid(&mut self, t: Frame, p: V, whd: V, color: u32) {
-        let t = t.at(p, IDENTITY);
+        self.box_with(t, p, whd, color, IDENTITY, v(1.0, 1.0, 1.0), 0.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn box_with(&mut self, t: Frame, p: V, whd: V, color: u32, r: Basis, top: V, shear: f64) {
+        let t = t.at(p, r);
         let corner = |i: usize| {
             let half = |bit: usize| if i & bit != 0 { 0.5 } else { -0.5 };
-            t.apply(v(half(1), half(2), half(4)).times(whd))
+            let mut point = v(half(1), half(2), half(4)).times(whd);
+            if i & 2 != 0 {
+                point = point.times(top);
+                point.z += shear;
+            }
+            t.apply(point)
         };
         let pts: [V; 8] = std::array::from_fn(corner);
         for q in [
@@ -231,6 +307,32 @@ impl Scene {
         ] {
             self.quad(pts[q[0]], pts[q[1]], pts[q[2]], pts[q[3]], color);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tube(&mut self, a: V, b: V, r: f64, s: f64, color: u32, n: usize, flat: f64) {
+        let u = (b - a).unit();
+        let axis = if u.x.abs() < 0.96 { X } else { Y };
+        let v = axis.cross(u).unit();
+        let w = u.cross(v);
+        let mut prev = v * flat;
+        for i in 1..=n {
+            let theta = 2.0 * PI * i as f64 / n as f64;
+            let q = v * (theta.cos() * flat) + w * theta.sin();
+            self.quad(a + prev * r, b + prev * s, b + q * s, a + q * r, color);
+            if r > 0.0 {
+                self.tri(a, a + prev * r, a + q * r, color);
+            }
+            if s > 0.0 {
+                self.tri(b, b + q * s, b + prev * s, color);
+            }
+            prev = q;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn beam(&mut self, f: Frame, a: V, b: V, r: f64, s: f64, color: u32, n: usize, flat: f64) {
+        self.tube(f.apply(a), f.apply(b), r, s, color, n, flat);
     }
 
     /// A UV sphere of `n` segments (4 to 32), stretched to `size`.
@@ -310,7 +412,14 @@ impl Scene {
             forward: f4(forward, NEAR),
             horizontal: f4(right, self.lens * f64::from(WIDTH) / SENSOR_MM),
             vertical: f4(up, self.far_fog),
-            sun: f4(sun, if sun.y > 0.0001 { 1.0 } else { 0.0 }),
+            sun: f4(
+                sun,
+                if self.shadows && sun.y > 0.0001 {
+                    1.0
+                } else {
+                    0.0
+                },
+            ),
             horizon: f4(self.low, f64::from(WIDTH)),
             zenith: f4(self.high, f64::from(HEIGHT)),
             settings: [0; 4],
@@ -335,6 +444,75 @@ mod tests {
         assert_eq!(scene.triangles.len(), 16 * 2 * 8 - 16 * 2);
         assert_eq!(std::mem::size_of::<Triangle>(), 44);
         assert_eq!(std::mem::size_of::<Camera>(), 128);
+    }
+
+    // Intent: the approved toolkit matches scene.hpp's transformed box corners.
+    #[test]
+    fn rotated_tapered_sheared_box_has_upstream_corners() {
+        let mut scene = Scene::default();
+        scene.box_with(
+            WORLD,
+            v(1.0, 2.0, 3.0),
+            v(2.0, 4.0, 6.0),
+            0x123456,
+            rz(PI / 2.0),
+            v(0.5, 1.0, 0.5),
+            1.0,
+        );
+        assert_eq!(scene.triangles.len(), 12);
+        assert_eq!(scene.triangles[0].a, [3.0, 1.0, 0.0]);
+        assert_eq!(scene.triangles[0].b, [3.0, 3.0, 0.0]);
+        assert_eq!(scene.triangles[0].c, [-1.0, 2.5, 2.5]);
+    }
+
+    // Intent: the upstream tube adds two side triangles and one per nonzero cap per segment.
+    #[test]
+    fn tube_and_beam_counts_include_only_nonzero_caps() {
+        let mut scene = Scene::default();
+        scene.tube(v(0.0, 0.0, 0.0), v(0.0, 2.0, 0.0), 1.0, 0.0, 0, 8, 1.0);
+        assert_eq!(scene.triangles.len(), 24);
+        assert_eq!(scene.triangles[0].a, [0.0, 0.0, 1.0]);
+        assert_eq!(scene.triangles[0].b, [0.0, 2.0, 0.0]);
+        scene.beam(
+            WORLD.at(v(3.0, 0.0, 0.0), IDENTITY),
+            V::default(),
+            v(0.0, 2.0, 0.0),
+            1.0,
+            1.0,
+            0,
+            8,
+            1.0,
+        );
+        assert_eq!(scene.triangles.len(), 56);
+        assert_eq!(scene.triangles[24].a, [3.0, 0.0, 1.0]);
+    }
+
+    // Intent: approved scene helpers retain the pinned upstream formulas.
+    #[test]
+    fn helpers_and_axis_rotations_match_upstream() {
+        assert_eq!(sat(-1.0), 0.0);
+        assert_eq!(sat(2.0), 1.0);
+        assert_eq!(smooth(0.0, 2.0, 0.5), 0.15625);
+        assert_eq!(mix_scalar(2.0, 6.0, 0.25), 3.0);
+        assert_eq!(noise(42), 388445122.0 / 4294967296.0);
+        assert_eq!(rgb(0x123456), v(18.0, 52.0, 86.0));
+        assert_eq!(
+            [X, Y, Z, O],
+            [
+                v(1.0, 0.0, 0.0),
+                v(0.0, 1.0, 0.0),
+                v(0.0, 0.0, 1.0),
+                V::default()
+            ]
+        );
+        let x = rx(PI / 2.0).apply(v(0.0, 1.0, 0.0));
+        let y = ry(PI / 2.0).apply(v(0.0, 0.0, 1.0));
+        assert!((x.z - 1.0).abs() < 1e-12 && x.y.abs() < 1e-12);
+        assert!((y.x - 1.0).abs() < 1e-12 && y.z.abs() < 1e-12);
+        assert_eq!(
+            [GROUND, SET, PROP, LEAD, SECOND, CROWD, FX, BACKDROP],
+            [0, 1, 2, 4, 8, 9, 10, 11]
+        );
     }
 
     #[test]
