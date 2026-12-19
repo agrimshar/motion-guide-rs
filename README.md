@@ -83,7 +83,7 @@ Windows and Intel Macs are not supported.
 
 ## Checks
 
-GitHub Actions runs formatting, Clippy with warnings denied, and the test suite on a hosted Apple Silicon Mac for every push and pull request. It checks for a usable wgpu Metal adapter before choosing the test suite. When the runner accepts Metal, it runs `cargo test`; otherwise it runs the GPU-independent tests and leaves the Metal-dependent journeys for a local Apple Silicon Mac.
+GitHub Actions runs formatting, Clippy with warnings denied, and `cargo test` on a hosted Apple Silicon Mac for every push and pull request. The job records whether `doctor` can render a frame through wgpu on that runner. The full test suite requires FFmpeg and an accepted Metal adapter; without Metal, run the full suite on a local Apple Silicon Mac.
 
 Run the complete gate locally with FFmpeg on an Apple Silicon Mac:
 
