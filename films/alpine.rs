@@ -13,6 +13,7 @@ const ORANGE: u32 = 0xff511b;
 const CREAM: u32 = 0xfff3cc;
 const NAVY: u32 = 0x1a2840;
 
+// Fixed colors keep the intended side of each ridge in shadow.
 fn ink(color: u32) -> u32 {
     0x1000000 | color
 }
@@ -178,6 +179,7 @@ fn racer(s: &mut Scene, f: Frame, phase: f64) {
         f.apply(v(-3.57, 1.60, 0.0)),
         CREAM,
     );
+    // At 24 fps, a 25 Hz propeller aliases to one turn per second, keeping blades readable.
     let prop = f.at(v(2.31, 0.035, 0.0), rx(phase * 125.0));
     s.beam(
         f,
@@ -350,15 +352,18 @@ pub fn stage(s: &mut Scene, beat: &mut Beat) {
     let u = f64::from(beat.frame) / 120.0;
     let a = TAU * u;
     beat.shadows = false;
+    // Extrapolate the sky gradient to bring blue down near the horizon.
     s.high = v(-168.0, 107.0, 222.0);
     s.low = v(255.0, 216.0, 169.0);
     s.far_fog = 230.0;
     s.sun = v(0.57, 0.97, 0.35);
+    // Change the lens or bank first when directing a different shot.
+    let lens = 38.0;
     let bank = 0.31 + 0.21 * a.sin();
     s.camera_with_roll(
         v(0.0, 1.35, 15.25),
         v(0.0, 0.36, 0.0),
-        38.0,
+        lens,
         0.025 * a.sin(),
     );
     valley(s, u);

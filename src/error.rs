@@ -301,8 +301,8 @@ pub const CATALOG: [Entry; 28] = [
         Code::FilmExists,
         "refused.film-exists",
         Class::Refused,
-        "A film with that name exists, or the name belongs to Starter.",
-        "Choose another name, or edit the existing film file.",
+        "A film with that name exists, or the name belongs to a sample film.",
+        "Choose another name, or edit your own existing film file.",
     ),
 ];
 

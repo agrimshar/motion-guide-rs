@@ -117,7 +117,7 @@ FILE.json must sit beside it. Default DIR is FILE-stills, taking the next free
 - `--version` prints the version and the upstream commit this project ports.
 - Shots count from 1. Frames count from 0. A range is half open: `--start 45 --frames 5` is frames 45 to 49.
 - An export writes `NAME.mp4` and `NAME.json` together, or neither.
-- Output names without `--out` are `renders/FILM/FILM-guide[-shotNN | -fFIRST-LAST][-takeN].mp4`.
+- Output names without `--out` are `renders/FILM/FILM-PASS[-shotNN | -fFIRST-LAST][-takeN].mp4`.
 
 ## JSON output
 
@@ -252,8 +252,8 @@ refused (exit 6)
     The output already exists and is never overwritten.
     next: Choose another `--out`, or leave `--out` off to get the next free take.
   refused.film-exists
-    A film with that name exists, or the name belongs to Starter.
-    next: Choose another name, or edit the existing film file.
+    A film with that name exists, or the name belongs to a sample film.
+    next: Choose another name, or edit your own existing film file.
 ```
 
 ## Exit status

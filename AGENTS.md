@@ -40,7 +40,7 @@ Every failure exits non-zero, prints a stable code and a next step, and with `--
 
 - Shots count from 1. Frames count from 0. Use `--shot N` or a `--start`/`--frames` range, not both.
 - Default output names take the next free `-takeN`, so repeating a render never fails and never overwrites. Give `--out` only when you need a fixed name; an existing `--out` is refused.
-- Edit only `films/NAME.rs`. Never edit `src/native/starter.rs`: it is pinned to upstream by the parity gate. `new` copies it for you.
+- Edit only your own `films/NAME.rs`. Never edit `src/native/starter.rs` or `films/alpine.rs`: both are pinned to upstream by parity gates. `new` copies Starter for you.
 - Use `--pass NAME` with `clean`, `wire`, `depth` or `ids` to inspect a film; the default is `guide`.
 - Check a render by running `stills FILE.mp4` and looking at the PNGs it writes. Only a verified MP4 is accepted.
 - Stop before any cloud or paid video-generation step and ask the user.

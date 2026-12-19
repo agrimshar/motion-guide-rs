@@ -60,13 +60,13 @@ Shots start at **1**. Frames start at **0**. The five-frame preview above covers
 
 Use `--pass NAME` on `render` to select a view. Every film can use each pass.
 
-| Pass | What it shows |
-| --- | --- |
-| `guide` | The shaded scene, including eligible shadows. |
-| `clean` | The shaded scene with subjects omitted where the film honors `scene.empty`. |
-| `wire` | Triangle edges and group colors. |
-| `depth` | Distance from the camera as grayscale. |
-| `ids` | Object groups in distinct colors. |
+| Pass | What it shows | What to look for |
+| --- | --- | --- |
+| `guide` | The shaded scene, including eligible shadows. | Can you follow the action with the sound off? |
+| `clean` | The shaded scene without subjects the film hides when `scene.empty` is true. | Check what the film hides. |
+| `wire` | Triangle edges, with actor groups colored. | Check overlaps and clipped shapes. |
+| `depth` | Distance from the camera as grayscale. | Check whether the subject separates from the background. |
+| `ids` | Object groups in distinct colors. | Check where each silhouette lands. |
 
 For example, `cargo run --release -- render alpine --pass wire` exports the wire view.
 

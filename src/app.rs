@@ -159,11 +159,12 @@ fn info(def: &FilmDef) -> Result<(Value, String)> {
 /// Copy the Starter template to `films/NAME.rs` in the checkout at `root`.
 pub fn new_film(root: &Path, name: &str) -> Result<PathBuf> {
     films::check_name(name)?;
-    if name == STARTER {
+    if name == STARTER || name == "alpine" {
         return Err(Error::coded(
             Code::FilmExists,
-            "starter is the pinned film and cannot be replaced",
-        ));
+            format!("{name} is a pinned sample and cannot be replaced"),
+        )
+        .hint("Choose another name for your film."));
     }
     let folder = root.join("films");
     fs::create_dir_all(&folder)?;
@@ -416,11 +417,13 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    // Intent: the reviewed sample names stay pinned and invalid names write nothing.
     #[test]
-    fn new_refuses_starter_and_bad_names_without_writing() {
+    fn new_refuses_pinned_samples_and_bad_names_without_writing() {
         let root = scratch("new-bad");
         for (name, code) in [
             ("starter", Code::FilmExists),
+            ("alpine", Code::FilmExists),
             ("My-Film", Code::BadName),
             ("a_b", Code::BadName),
             ("../escape", Code::BadName),
@@ -429,6 +432,14 @@ mod tests {
             assert_eq!(new_film(&root, name).unwrap_err().code(), code, "{name:?}");
         }
         assert!(!root.join("films").exists());
+        fs::create_dir_all(root.join("films")).unwrap();
+        let alpine = root.join("films/alpine.rs");
+        let sample = include_str!("native/starter.rs");
+        fs::write(&alpine, sample).unwrap();
+        let error = new_film(&root, "alpine").unwrap_err();
+        assert_eq!(error.code(), Code::FilmExists);
+        assert_eq!(error.next_step(), "Choose another name for your film.");
+        assert_eq!(fs::read_to_string(&alpine).unwrap(), sample);
         fs::remove_dir_all(root).unwrap();
     }
 

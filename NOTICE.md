@@ -8,10 +8,11 @@ by Chase AI, used under the MIT License.
 - License: MIT, Copyright (c) 2026 Chase AI. The complete notice is in
   [`LICENSE`](LICENSE).
 
-The renderer (`src/native/`) ports upstream's scene primitives, its Starter
-film and its Metal guide shader (`engine/preview.metal`) to Rust and WGSL, so
-it falls under that license and notice. Upstream's source is no longer
-included in this repository.
+The renderer (`src/native/`) ports upstream's scene primitives, Starter and
+its Metal guide, wire, depth and ids shader passes (`engine/preview.metal`)
+to Rust and WGSL. The Alpine film is ported in `films/alpine.rs`. These ports
+fall under that license and notice. Upstream's source is no longer included in
+this repository.
 
 Two upstream documents are kept word for word in
 [`docs/upstream/`](docs/upstream/): `WHITEOUT.md` and `BENCHMARK.md`. Their
@@ -38,7 +39,8 @@ of it, and a link to the original at the commit above.
 `tests/data/starter-guide-192x108.png` holds 96 small pictures of Starter's
 guide pass, recorded from a build of upstream's renderer at that commit. They
 are test data; `tests/data/README.md` says how they were recorded. The toolkit
-reference picture in the same folder was likewise recorded from upstream.
+reference picture and five Alpine pass reference sheets in the same folder were
+likewise recorded from upstream.
 
 The renderer draws with the `wgpu` crate, pinned in `Cargo.toml`. FFmpeg and
 ffprobe are used as separate programs found on `PATH`. They are not bundled or
