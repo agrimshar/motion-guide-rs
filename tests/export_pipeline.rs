@@ -170,7 +170,10 @@ fn a_renderer_that_stops_short_is_caught_by_verification() {
     require_ffmpeg();
     let dir = TempDir::new("renderer-short");
     // Asked for 4 frames, writes 2 and claims success.
-    let helper = fake_helper(&dir, "head -c 12441600 /dev/zero | LC_ALL=C tr '\\000' '\\200'");
+    let helper = fake_helper(
+        &dir,
+        "head -c 12441600 /dev/zero | LC_ALL=C tr '\\000' '\\200'",
+    );
     let output = render(&helper, &dir.path("out/x.mp4"), &["--frames", "4"]);
     assert!(!output.status.success());
     assert!(
