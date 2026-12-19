@@ -54,12 +54,13 @@ const PLACEHOLDERS: [(&str, &str); 8] = [
 ];
 
 /// The arguments of a command written as `motion-guide ...` or
-/// `target/release/motion-guide ...`, if `text` is one, with each placeholder
+/// `target/release/motion-guide ...` or `cargo run --release -- ...`, if `text` is one, with each placeholder
 /// replaced by a real value so the whole line is parsed.
 fn arguments(text: &str) -> Option<Vec<String>> {
     let text = text.split(" # ").next()?.trim();
     let rest = text
         .strip_prefix("target/release/motion-guide ")
+        .or_else(|| text.strip_prefix("cargo run --release -- "))
         .or_else(|| text.strip_prefix("motion-guide "))?;
     Some(
         rest.split_whitespace()
@@ -287,6 +288,10 @@ fn a_mistyped_command_and_a_broken_link_are_caught() {
     let commands = documented_commands(text);
     assert_eq!(commands.len(), 1);
     assert!(cli::parse(commands[0].clone()).is_err());
+    let cargo =
+        documented_commands("```sh\ncargo run --release -- stills FILE.mp4 --oot folder\n```\n");
+    assert_eq!(cargo.len(), 1);
+    assert!(cli::parse(cargo[0].clone()).is_err());
     let good = documented_commands("`motion-guide stills FILE.mp4 --out folder`");
     assert!(cli::parse(good[0].clone()).is_ok());
 

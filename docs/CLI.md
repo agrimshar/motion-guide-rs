@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Setup](SETUP.md) · [Direct a film](DIRECTING.md) · [Agents](../AGENTS.md)
 
-Everything `motion-guide` does is one of seven commands. Build once with `cargo build --release`, then run them as `target/release/motion-guide COMMAND`, or as `motion-guide COMMAND` when the binary is on your `PATH`. Build again after you add or edit a film. Avoid `cargo run` for scripts and agents: its build messages share stderr with the JSON error a failed command prints there. The text in each block below is exactly what `motion-guide help COMMAND` and `motion-guide COMMAND --help` print; a test keeps them equal.
+Everything `motion-guide` does is one of seven commands. People run them as `cargo run --release -- COMMAND`, which rebuilds first so an edited film is included. Scripts and agents that read `--json` build once with `cargo build --release`, build again after every `new` or edit of a film, and run `target/release/motion-guide COMMAND` (or `motion-guide COMMAND` when the binary is on your `PATH`), because Cargo's build messages share stderr with the JSON error a failed command prints there. The text in each block below is exactly what `motion-guide help COMMAND` and `motion-guide COMMAND --help` print; a test keeps them equal.
 
 ## Commands
 

@@ -6,7 +6,7 @@ Instructions for coding agents working in or with this repository. People should
 
 ## Run it
 
-Build once with `cargo build --release`, and build again after every `new` or edit of a film. Then run commands from the repository root as `target/release/motion-guide COMMAND`. Do not use `cargo run`: its build progress goes to stderr and mixes with the JSON error a failed command prints there. Add `--json` and read stdout as one JSON object; on failure stderr is one JSON error and stdout is empty, except for `doctor`, which also prints its full report (`"ok": false`) on stdout, then the first failing check's error on stderr, and exits with the class of the first failing check (usually 3). The full reference, with every option and JSON field, is [docs/CLI.md](docs/CLI.md).
+Build once with `cargo build --release`, and build again after every `new` or edit of a film. Then run commands from the repository root as `target/release/motion-guide COMMAND`. Do not use `cargo run` for these calls: its build progress goes to stderr and mixes with the JSON error a failed command prints there. People at a terminal can use `cargo run --release -- COMMAND`, which rebuilds first; the guides for people show that form. Add `--json` and read stdout as one JSON object; on failure stderr is one JSON error and stdout is empty, except for `doctor`, which also prints its full report (`"ok": false`) on stdout, then the first failing check's error on stderr, and exits with the class of the first failing check (usually 3). The full reference, with every option and JSON field, is [docs/CLI.md](docs/CLI.md).
 
 ```sh
 cargo build --release

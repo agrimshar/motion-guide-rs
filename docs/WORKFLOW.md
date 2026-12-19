@@ -36,9 +36,9 @@ For a 25-second movie at 24 fps, the rows must add up to **600 frames**. Give a 
 Open the extracted folder in your coding assistant. Paste [`PROMPT.txt`](../PROMPT.txt) and add your approved shot list. Start with the simplest shapes that tell you where to look.
 
 - Watch the MP4 at normal speed with the sound off. Can you follow the action?
-- Run `target/release/motion-guide stills FILE.mp4` and look at the first, middle and last frames of the important shots, and both sides of cuts.
+- Run `cargo run --release -- stills FILE.mp4` and look at the first, middle and last frames of the important shots, and both sides of cuts.
 - Change one thing at a time. For example, keep the framing and let the eye turn before the head. A separate red disc makes the direction easy to see.
-- Preview one shot with `target/release/motion-guide render my-film --shot 4`. Substitute your film name and an existing shot number. Re-export the full guide once you like the change.
+- Preview one shot with `cargo run --release -- render my-film --shot 4`. Substitute your film name and an existing shot number. Re-export the full guide once you like the change.
 
 ## 3. Create the look independently
 

@@ -30,16 +30,15 @@ Any FFmpeg that has `libx264`, includes `ffprobe` and tags its output BT.709 wor
 From the project folder:
 
 ```sh
-cargo build --release
-target/release/motion-guide doctor
+cargo run --release -- doctor
 ```
 
-The build takes a few minutes the first time and needs Apple's command line tools for the linker; later builds are quick. You should see four `ok` lines: `ffmpeg`, `ffprobe`, `encode` and `Metal`. The Metal line names your GPU, for example `Metal / Apple M5 Max`. Each `FAIL` line ends with a `next:` step. If `ffmpeg` or `ffprobe` fails, `encode` shows `SKIP` because it cannot run yet; fix the failed line first. [Troubleshooting](#troubleshooting) explains each.
+The first run builds the program, which takes a few minutes the first time and needs Apple's command line tools for the linker; later runs are quick. You should see four `ok` lines: `ffmpeg`, `ffprobe`, `encode` and `Metal`. The Metal line names your GPU, for example `Metal / Apple M5 Max`. Each `FAIL` line ends with a `next:` step. If `ffmpeg` or `ffprobe` fails, `encode` shows `SKIP` because it cannot run yet; fix the failed line first. [Troubleshooting](#troubleshooting) explains each.
 
 ## 3. Render the first film
 
 ```sh
-target/release/motion-guide render
+cargo run --release -- render
 ```
 
 Open the MP4 path that `render` printed. The first run writes `renders/starter/starter-guide.mp4`; a later run writes a `-takeN` file next to it, so open the path it printed, not that first name.
@@ -48,7 +47,7 @@ You should see a four-second shot of an orange ball crossing a row of posts. The
 
 ## Updating
 
-Pull or copy the new version into a fresh folder, then copy your `films/` folder into it. Run `cargo build --release` so the program includes your films, then `doctor`, and render one shot before you retire the old copy.
+Pull or copy the new version into a fresh folder, then copy your `films/` folder into it. Run `doctor`, which rebuilds the program with your films,, and render one shot before you retire the old copy.
 
 ## Troubleshooting
 

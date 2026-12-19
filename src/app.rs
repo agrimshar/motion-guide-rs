@@ -302,7 +302,7 @@ fn execute(invocation: Invocation) -> Result<()> {
                 }),
                 || {
                     format!(
-                        "Created {shown} from the Starter template.\nNext: edit it, then run\n  cargo build --release\n  target/release/motion-guide info {name}\n  target/release/motion-guide render {name} --shot 1\n"
+                        "Created {shown} from the Starter template.\nNext: edit it, then run\n  cargo run --release -- info {name}\n  cargo run --release -- render {name} --shot 1\n"
                     )
                 },
             );

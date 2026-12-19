@@ -22,7 +22,7 @@ This project ports [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guid
 | [`LICENSE`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/LICENSE) | kept word for word | [`LICENSE`](../LICENSE) |
 | [`PROMPT.txt`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/PROMPT.txt) | adapted | [`PROMPT.txt`](../PROMPT.txt): same prompt, Rust commands and JSON output |
 | [`README.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/README.md) | adapted | [`README.md`](../README.md): rewritten for the Rust port |
-| [`Run Starter.cmd`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/Run%20Starter.cmd) | not carried | Windows launcher; `target/release/motion-guide render` replaces it |
+| [`Run Starter.cmd`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/Run%20Starter.cmd) | not carried | Windows launcher; `cargo run --release -- render` replaces it |
 | [`SHA256SUMS.txt`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/SHA256SUMS.txt) | kept as test data | [`tests/data/upstream-sha256sums.txt`](../tests/data/upstream-sha256sums.txt): the checksum list, used by the tests |
 | [`WHITEOUT.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/WHITEOUT.md) | kept word for word | [`docs/upstream/WHITEOUT.md`](upstream/WHITEOUT.md) |
 | [`WORKFLOW.md`](https://github.com/cth9191/cpp-motion-guide/blob/59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d/WORKFLOW.md) | adapted | [`docs/WORKFLOW.md`](WORKFLOW.md): commands changed, advice kept |
@@ -49,12 +49,12 @@ This project ports [cpp-motion-guide](https://github.com/cth9191/cpp-motion-guid
 
 | Upstream command | Here |
 | --- | --- |
-| `python3 mac_guide.py --check`, `python doctor.py` | `target/release/motion-guide doctor` |
-| `python guide.py --list` | `target/release/motion-guide list` |
-| `python guide.py FILM --info` | `target/release/motion-guide info FILM` |
-| `python guide.py --new NAME` | `target/release/motion-guide new NAME` |
-| `python guide.py FILM --shot N` | `target/release/motion-guide render FILM --shot N` |
-| `python guide.py FILM --start F --frames N` | `target/release/motion-guide render FILM --start F --frames N` |
+| `python3 mac_guide.py --check`, `python doctor.py` | `cargo run --release -- doctor` |
+| `python guide.py --list` | `cargo run --release -- list` |
+| `python guide.py FILM --info` | `cargo run --release -- info FILM` |
+| `python guide.py --new NAME` | `cargo run --release -- new NAME` |
+| `python guide.py FILM --shot N` | `cargo run --release -- render FILM --shot N` |
+| `python guide.py FILM --start F --frames N` | `cargo run --release -- render FILM --start F --frames N` |
 | `python guide.py FILM --pass wire` | Not drawn yet |
 | `python tests/starter.py` | `cargo test` |
 

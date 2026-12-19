@@ -6,36 +6,34 @@ Adapted from [upstream's DIRECTING.md](https://github.com/cth9191/cpp-motion-gui
 
 A film is one Rust file in `films/`. It lists the shots and how many frames each lasts, and a function called `stage` that places the camera and the shapes for one frame. The renderer calls `stage` for every frame.
 
-Run `cargo build --release` once, then every command below as `target/release/motion-guide COMMAND`. After you make or edit a film, run `cargo build --release` again; until you do, the program renders the film as it was built.
+Run every command below as `cargo run --release -- COMMAND` from this folder. Cargo rebuilds the program first, so a film you just made or edited is included. Scripts and agents that read `--json` build once and run `target/release/motion-guide` instead, as [AGENTS.md](../AGENTS.md) explains.
 
 ## Change one lens
 
 1. Make a film. The new file is a copy of [Starter](../src/native/starter.rs), the two-shot ball scene. Starter itself stays as it is, so it always matches upstream. Pick another lowercase name if `my-film` exists.
 
    ```sh
-   target/release/motion-guide new my-film
-   cargo build --release
+   cargo run --release -- new my-film
    ```
 
 2. Render shot 1 once and keep it as a baseline.
 
    ```sh
-   target/release/motion-guide render my-film --shot 1
+   cargo run --release -- render my-film --shot 1
    ```
 
 3. Open `films/my-film.rs`. Find the first `scene.camera(` call. Its last argument, `34.0`, is the lens in millimetres. Change it to `50.0`.
 
-4. Build again, then render the same shot. The new file ends in `-take2` (the next free take), so the baseline stays; `render` prints the path. The ball should fill more of the frame from the same camera position.
+4. Render the same shot again. The new file ends in `-take2` (the next free take), so the baseline stays; `render` prints the path. The ball should fill more of the frame from the same camera position.
 
    ```sh
-   cargo build --release
-   target/release/motion-guide render my-film --shot 1
+   cargo run --release -- render my-film --shot 1
    ```
 
 Check the result with `stills`, which writes PNGs of what matters:
 
 ```sh
-target/release/motion-guide stills FILE.mp4
+cargo run --release -- stills FILE.mp4
 ```
 
 Replace `FILE.mp4` with the path `render` printed.
@@ -43,11 +41,11 @@ Replace `FILE.mp4` with the path `render` printed.
 ## Render just what changed
 
 ```sh
-target/release/motion-guide list
-target/release/motion-guide info my-film
-target/release/motion-guide render my-film --shot 2
-target/release/motion-guide render my-film --start 45 --frames 5
-target/release/motion-guide render my-film
+cargo run --release -- list
+cargo run --release -- info my-film
+cargo run --release -- render my-film --shot 2
+cargo run --release -- render my-film --start 45 --frames 5
+cargo run --release -- render my-film
 ```
 
 Shots start at **1**. Frames start at **0**. The five-frame preview above covers frames 45 to 49, which crosses the cut at frame 48. Use either a shot number or a frame range in one command, not both.
