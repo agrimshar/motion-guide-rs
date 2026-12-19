@@ -341,7 +341,7 @@ pub fn ffmpeg_arguments(fps: u32, out: &Path) -> Vec<String> {
             "-i",
             "pipe:0",
             "-vf",
-            "scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p",
+            "scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",
             "-an",
             "-c:v",
             "libx264",

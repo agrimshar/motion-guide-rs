@@ -55,12 +55,12 @@ fn untagging_ffmpeg(dir: &TempDir) -> String {
     path_with_ffmpeg_stub(
         dir,
         &format!(
-            "n=$#; skip=0\nwhile [ $n -gt 0 ]; do\n  a=\"$1\"; shift; n=$((n - 1))\n  if [ $skip = 1 ]; then skip=0; continue; fi\n  case \"$a\" in -color_primaries|-color_trc) skip=1; continue;; esac\n  set -- \"$@\" \"$a\"\ndone\nexec '{real}' \"$@\""
+            "n=$#; skip=0; filter=0\nwhile [ $n -gt 0 ]; do\n  a=\"$1\"; shift; n=$((n - 1))\n  if [ $skip = 1 ]; then skip=0; continue; fi\n  if [ $filter = 1 ]; then filter=0; a=$(printf '%s' \"$a\" | sed 's/,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709//g'); fi\n  case \"$a\" in\n    -color_primaries|-color_trc) skip=1; continue;;\n    -vf) filter=1;;\n  esac\n  set -- \"$@\" \"$a\"\ndone\nexec '{real}' \"$@\""
         ),
     )
 }
 
-// 2. An FFmpeg build that does not tag BT.709, as one 9.1 static build does.
+// 2. Reproduce the missing-tag behavior of the two tested FFmpeg 9.1 builds.
 #[test]
 fn an_ffmpeg_that_omits_colour_tags_fails_doctor_and_render_and_keeps_nothing() {
     require_ffmpeg();

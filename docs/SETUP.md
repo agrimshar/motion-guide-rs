@@ -23,7 +23,7 @@ Any FFmpeg that has `libx264`, includes `ffprobe` and tags its output BT.709 wor
 
 <a name="ffmpeg-91-omits-bt709-tags"></a>
 
-**One known failure.** The static arm64 FFmpeg **9.1** from martin-riedl.de (build `1795207104_9.1`) wrote MP4s whose `ffprobe` output had no colour primaries and no colour transfer. `doctor` reports `setup.ffmpeg-colour-untagged` and an export fails verification with the same code. Nothing is kept. This was seen with that build only; other versions and builds may be fine, and `doctor` is the way to tell. The fix is another FFmpeg build, such as the 6.0 static build above, put first on `PATH`. Verification is not relaxed: exports must be tagged BT.709.
+**Known issue in tested FFmpeg 9.1 builds.** Homebrew's arm64 Sequoia FFmpeg `9.1_1` bottle and the static arm64 FFmpeg **9.1** from martin-riedl.de (build `1795207104_9.1`) omitted colour primaries and transfer from encoded MP4s unless the filter supplied them. Before the frame-metadata fix, `doctor` and exports failed with `setup.ffmpeg-colour-untagged`; current exports set BT.709 frame metadata and still require tagged output. Other versions and builds may differ, so use `doctor` to check yours.
 
 ## 2. Check the setup
 
@@ -58,7 +58,7 @@ Every failure prints `error[CODE]: what happened` and `next: what to do`, and th
 | `setup.ffmpeg-missing` | FFmpeg is not on `PATH`, or this terminal was opened before you installed it | `brew install ffmpeg`, open a new terminal, run `cargo run --release -- doctor` |
 | `setup.ffprobe-missing` | The FFmpeg you installed has no `ffprobe` | Install a build that includes it, such as Homebrew's |
 | `setup.libx264-missing` | Your FFmpeg lacks the H.264 encoder | Check `ffmpeg -hide_banner -encoders` for `libx264`; install a full build |
-| `setup.ffmpeg-colour-untagged` | Your FFmpeg did not tag BT.709; [one build is known](#ffmpeg-91-omits-bt709-tags) | Use another FFmpeg build and run `cargo run --release -- doctor` |
+| `setup.ffmpeg-colour-untagged` | Your FFmpeg output lacks BT.709 colour tags; two tested 9.1 builds omitted them before the frame-metadata fix ([details](#ffmpeg-91-omits-bt709-tags)) | Run `cargo run --release -- doctor`; if it still fails, use another FFmpeg build and check again |
 | `setup.metal-unavailable` | No Metal device drew a frame: a virtual machine, a remote session or a Mac without a GPU | Run in a desktop session on an Apple Silicon Mac |
 | `setup.project-not-found` | `new` ran outside the project folder (`list` and `info` work anywhere, and show only built-in films there) | `cd` into the folder that holds `Cargo.toml` |
 | `setup.film-unknown` | No film has that name; the message names the nearest one | `cargo run --release -- list` |
