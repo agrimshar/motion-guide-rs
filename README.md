@@ -2,9 +2,7 @@
 
 Test camera moves and cuts before you spend AI video credits. `motion-guide`
 draws a scene made of simple shapes and exports a **silent 1080p MP4** you can
-hand to a video model as a timing and framing guide. It is a Rust port of
-[cpp-motion-guide](https://github.com/cth9191/cpp-motion-guide) by Chase AI
-(see [`NOTICE.md`](NOTICE.md)). It runs locally on an **Apple Silicon Mac**:
+hand to a video model as a timing and framing guide. It runs locally on an **Apple Silicon Mac**:
 no API key, no account and no credits.
 
 Every export is checked after it is written: the MP4 must have the exact
